@@ -146,7 +146,8 @@ struct CommitPanel: View {
     /// Inside the box, under the text: Amend and taking back the last commit on the left, Commit & Commit and Push on the right.
     private func buttonRow(canCommit: Bool, included: Int, amend: Bool) -> some View {
         HStack(spacing: 5) {
-            if project.status.operation == nil, !project.status.isInitial || project.amend {
+            // Subversion has no amend, no taking back a commit (it is on the server) and no push.
+            if !project.isSubversion, project.status.operation == nil, !project.status.isInitial || project.amend {
                 Toggle(isOn: Binding(get: { project.amend }, set: { store.setAmend($0, in: project) })) {
                     Text(L("Amend", "修改上次提交"))
                         .font(.ui(size: 11.5))
@@ -159,7 +160,7 @@ struct CommitPanel: View {
                 .help(L("Replace the last commit with this one: its changes plus the ticked files, with this message",
                         "用这次提交替换上一次提交：保留它的改动，加上勾选的文件，并使用这里的提交说明"))
             }
-            if let last = project.lastCommit {
+            if !project.isSubversion, let last = project.lastCommit {
                 Button { store.undoLastCommit() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward").font(.ui(size: 9.5, weight: .semibold))
@@ -186,20 +187,22 @@ struct CommitPanel: View {
                             store.generateCommitMessage(in: project)
                         }
                     }
-                    Button { store.commitCurrent(thenPush: true) } label: {
-                        Text(L("Commit & Push", "提交并推送"))
-                            .font(.ui(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundStyle(Color.difAccent.opacity(canCommit ? 1 : 0.45))
-                            .padding(.horizontal, 10)
-                            .frame(height: UI.s(24))
-                            .liquidGlassControl(canCommit ? .accent : .neutral, in: Capsule(), interactive: canCommit)
+                    if !project.isSubversion {
+                        Button { store.commitCurrent(thenPush: true) } label: {
+                            Text(L("Commit & Push", "提交并推送"))
+                                .font(.ui(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(Color.difAccent.opacity(canCommit ? 1 : 0.45))
+                                .padding(.horizontal, 10)
+                                .frame(height: UI.s(24))
+                                .liquidGlassControl(canCommit ? .accent : .neutral, in: Capsule(), interactive: canCommit)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canCommit)
+                        .opacity(canCommit ? 1 : 0.55)
+                        .help(commitPushHelp(canCommit: canCommit, included: included, amend: amend))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canCommit)
-                    .opacity(canCommit ? 1 : 0.55)
-                    .help(commitPushHelp(canCommit: canCommit, included: included, amend: amend))
                     Button { store.commitCurrent() } label: {
                         HStack(spacing: 6) {
                             if project.isCommitting {

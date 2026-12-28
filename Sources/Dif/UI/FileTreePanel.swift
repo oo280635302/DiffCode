@@ -482,7 +482,8 @@ private struct TreeRowView: View {
                 FileIcon(path: row.path, size: 11.5, isSymlink: row.symlink != nil, isBroken: row.symlink?.isBroken == true)
                     .frame(width: UI.s(12))
                 Text(FuzzyHighlight.text(row.name, positions: row.positions, offset: row.path.utf8.count - row.name.utf8.count,
-                                              base: Color.status(row.change?.kind), size: 12.5))
+                                              base: row.change == nil && row.isIgnored ? Color.difIgnored : Color.status(row.change?.kind),
+                                              size: 12.5))
                     .font(.ui(size: 12.5, weight: isOnScreen ? .semibold : .regular))
                     .strikethrough(row.change?.kind == .deleted, color: Color.status(.deleted).opacity(0.7))
                     .lineLimit(1)
@@ -528,7 +529,10 @@ private struct TreeRowView: View {
     private var directoryLabel: some View {
         let parts = row.name.split(separator: "/", omittingEmptySubsequences: false)
         let lead = parts.count > 1 ? parts.dropLast().joined(separator: "/") + "/" : ""
-        return (Text(lead).foregroundStyle(Color.difText3) + Text(String(parts.last ?? "")).foregroundStyle(Color.difText))
+        // An ignored folder (everything in it matched by .gitignore) is in GoLand's ignored colour, as its files are.
+        let leadColor = row.isIgnored ? Color.difIgnored.opacity(0.7) : Color.difText3
+        let nameColor = row.isIgnored ? Color.difIgnored : Color.difText
+        return (Text(lead).foregroundStyle(leadColor) + Text(String(parts.last ?? "")).foregroundStyle(nameColor))
             .font(.ui(size: 12.5, weight: .medium))
             .lineLimit(1)
             .truncationMode(.head)

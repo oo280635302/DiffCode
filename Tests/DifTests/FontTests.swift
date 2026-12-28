@@ -52,7 +52,9 @@ final class FontTests: XCTestCase {
 
         // Faces that lack native italic (e.g. Monaco) still produce valid CTFonts and keep line metrics identical.
         let monaco = CodeFont(size: 14, family: "Monaco")
-        XCTAssertEqual(monaco.lineHeight, (14.0 * 1.5).rounded())
+        let monacoRegular = monaco.regularFont
+        let monacoNatural = CTFontGetAscent(monacoRegular) + CTFontGetDescent(monacoRegular) + max(0, CTFontGetLeading(monacoRegular))
+        XCTAssertEqual(monaco.lineHeight, (monacoNatural * CodeFont.lineSpacing).rounded(), "GoLand line spacing 1.2")
         XCTAssertGreaterThan(monaco.charWidth, 0)
         XCTAssertEqual(CTFontGetSize(monaco.boldFont), 14)
         XCTAssertEqual(CTFontGetSize(monaco.italicFont), 14)

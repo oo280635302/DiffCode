@@ -399,7 +399,40 @@ extension AppStore {
                 "agent.connect",
             ].contains($0.id)
         }
+        .map(gatedForPlainFolders)
         + editionCommands
+    }
+
+    /// The Git menu's commands a Subversion working copy has an equivalent for (commit, update, rollback, delete new
+    /// files, undo, log tabs); the rest are Git's alone.
+    static let subversionCommandIDs: Set<String> = [
+        "git.commit", "git.commitPush", "git.pull", "git.push", "git.fetch",
+        "git.rollback", "git.rollbackHunk", "git.delete", "git.undo",
+        "log.newTab", "log.closeTab", "log.prevTab", "log.nextTab",
+    ]
+
+    /// Git commands do nothing but say so where they cannot work: in a plain folder (no repository) all of them, in a
+    /// Subversion working copy those without an equivalent; instead of running git there and showing its error.
+    private func gatedForPlainFolders(_ command: AppCommand) -> AppCommand {
+        guard command.group == .git || command.id == "ai.reviewChanges" else { return command }
+        let action = command.action
+        let id = command.id
+        return AppCommand(id: command.id, title: command.title, symbol: command.symbol, group: command.group,
+                          key: command.key, modifiers: command.modifiers, shortcutLabel: command.shortcutLabel,
+                          separatorBefore: command.separatorBefore) { [weak self] in
+            if let project = self?.currentProject {
+                switch project.vcs {
+                case .none:
+                    self?.showToast(Project.notGitRepositoryMessage)
+                    return
+                case .svn where !Self.subversionCommandIDs.contains(id):
+                    self?.showToast(Project.subversionUnsupportedMessage)
+                    return
+                default: break
+                }
+            }
+            action()
+        }
     }
 
     /// The App Store edition reaches only the folders it was given.

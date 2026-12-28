@@ -561,6 +561,7 @@ final class AppStore {
         for project in ordered {
             guard !project.needsAccess,
                   !project.isDormant,
+                  project.isGitRepository,
                   project.activity == nil,
                   !settings.isAutoFetchDisabled(for: project.url),
                   FileManager.default.fileExists(atPath: project.url.path) else { continue }
@@ -777,7 +778,8 @@ final class AppStore {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = L("Add", "添加")
-        panel.message = L("Choose Git repositories, or a folder containing several.", "选择 Git 仓库，或包含多个仓库的文件夹。")
+        panel.message = L("Choose any folders. Git repositories (or a folder holding several) get the Git tools too.",
+                          "选择任意文件夹。Git 仓库（或包含多个仓库的文件夹）会同时带上 Git 工具。")
         guard let window else {
             if panel.runModal() == .OK { addProjects(panel.urls) }
             return
@@ -795,12 +797,15 @@ final class AppStore {
             var landed: Project?
             var rejected = 0
             var refusal: Git.Refusal?
+            var addedPlainFolder = false
             for url in urls {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
                 let directory = isDirectory.boolValue ? url : url.deletingLastPathComponent()
-                // The repository chosen, or those in a plain folder, and the repositories inside them.
-                let roots = await Git.repositories(for: directory)
+                // The repository chosen, or those in a plain folder, and the repositories inside them; a folder with
+                // none of them is a project of its own, without the Git tools.
+                let roots = await Git.projectRoots(for: directory)
+                let plainRoot = await Git.plainFolderRoot(in: roots)
                 if roots.isEmpty {
                     rejected += 1
                     if refusal == nil { refusal = await Git.refusal(at: directory) }
@@ -821,6 +826,12 @@ final class AppStore {
                         continue
                     }
                     let project = Project(url: root)
+                    if root == plainRoot {
+                        project.vcs = .none
+                        addedPlainFolder = true
+                    } else if SVN.isWorkingCopyRoot(root) {
+                        project.vcs = .svn
+                    }
                     self.install(project)
                     project.refresh()
                     landed = landed ?? project
@@ -830,6 +841,10 @@ final class AppStore {
             for project in self.projects where project.worktreeOf == nil { self.syncWorktrees(of: project, force: true) }
             if let landed {
                 self.select(landed)
+                if addedPlainFolder {
+                    self.showToast(L("Added as a plain folder · no Git repository, so no Git tools",
+                                     "已作为普通文件夹添加 · 没有 Git 仓库，不提供 Git 工具"))
+                }
             } else if rejected > 0 {
                 if let refusal {
                     self.showRefusal(refusal)
@@ -909,7 +924,7 @@ final class AppStore {
             return nil
         }
 
-        func installProjectOrWorktree(at root: URL) async -> Project {
+        func installProjectOrWorktree(at root: URL, isPlainFolder: Bool = false) async -> Project {
             if let existing = findProject(matching: root) {
                 if existing.worktreeOf == nil {
                     existing.isDerived = false
@@ -918,6 +933,7 @@ final class AppStore {
                 return existing
             }
             let created = Project(url: root)
+            if isPlainFolder { created.vcs = .none } else if SVN.isWorkingCopyRoot(root) { created.vcs = .svn }
             if let mainRoot = await Git.mainWorktreeRoot(for: root),
                let mainProject = findProject(matching: mainRoot),
                mainProject.id != created.id {
@@ -960,7 +976,8 @@ final class AppStore {
                     }
                     continue
                 }
-                let roots = await Git.repositories(for: target.fileURL)
+                let roots = await Git.projectRoots(for: target.fileURL)
+                let plainRoot = await Git.plainFolderRoot(in: roots)
                 guard requestGeneration == externalOpenRequestGeneration else { return }
                 if roots.isEmpty {
                     rejected += 1
@@ -985,7 +1002,7 @@ final class AppStore {
                         landedDirectoryProject = landedDirectoryProject ?? existing
                         continue
                     }
-                    let project = await installProjectOrWorktree(at: root)
+                    let project = await installProjectOrWorktree(at: root, isPlainFolder: root == plainRoot)
                     guard requestGeneration == externalOpenRequestGeneration else { return }
                     project.refresh()
                     touchedProjects = true
@@ -2753,6 +2770,10 @@ final class AppStore {
 
     func setTab(_ tab: ProjectTab) {
         guard let project = currentProject else { return }
+        if !project.vcs.allows(tab) {
+            showToast(project.vcs == .svn ? Project.subversionUnsupportedMessage : Project.notGitRepositoryMessage)
+            return
+        }
         let targetTab: ProjectTab = (AppEnvironment.isAppStore && tab == .groups) ? .changes : tab
         project.hasUserChosenTab = true
         let hadMainContent = hasDisplayedMainWindowContent

@@ -82,6 +82,13 @@ final class FileWatcher: @unchecked Sendable {
                     continue
                 }
                 if path.hasSuffix("/.git") { continue }
+                // A Subversion working copy's bookkeeping: only its database changing (a commit or update, from here or
+                // a terminal) is worth a refresh; pristine copies, temp files and locks are not, and never file events.
+                if let range = path.range(of: "/.svn/") {
+                    if path[range.upperBound...] == "wc.db" { relevant.append(path) }
+                    continue
+                }
+                if path.hasSuffix("/.svn") { continue }
                 relevant.append(path)
 
                 let flag = index < flags.count ? flags[index] : 0

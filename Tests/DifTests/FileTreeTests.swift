@@ -577,3 +577,29 @@ final class SymlinkSupportTests: XCTestCase {
         XCTAssertEqual(project.treeSelectedID, TreeRow.directoryID("ext-dir"))
     }
 }
+
+/// GoLand draws `.gitignore`d files, and folders holding nothing else, in its ignored-file colour.
+final class FileTreeIgnoredTests: XCTestCase {
+    func testIgnoredFilesAndFolders() {
+        let index = FileTreeIndex(
+            paths: ["build/a.o", "build/sub/b.o", "src/main.go", "src/gen.log", "app.log"],
+            ignored: ["build/a.o", "build/sub/b.o", "src/gen.log", "app.log"])
+        let rows = FileTree.rows(index: index, expanded: ["build", "src"], changes: [])
+        func row(_ path: String, dir: Bool) -> TreeRow? { rows.first { $0.path == path && $0.isDirectory == dir } }
+        XCTAssertEqual(row("build", dir: true)?.isIgnored, true)
+        XCTAssertEqual(row("build/sub", dir: true)?.isIgnored, true)
+        XCTAssertEqual(row("src", dir: true)?.isIgnored, false, "a folder with one kept file is not ignored")
+        XCTAssertEqual(row("src/gen.log", dir: false)?.isIgnored, true)
+        XCTAssertEqual(row("src/main.go", dir: false)?.isIgnored, false)
+        XCTAssertEqual(row("app.log", dir: false)?.isIgnored, true)
+
+        let matches = FileTree.rows(matches: [Fuzzy.Ranked(path: "app.log", score: 1, positions: [])], changes: [],
+                                    ignored: index.ignored)
+        XCTAssertEqual(matches.first?.isIgnored, true)
+    }
+
+    func testNothingIgnoredByDefault() {
+        let rows = FileTree.rows(index: FileTreeIndex(paths: ["a/b.go", "c.go"]), expanded: ["a"], changes: [])
+        XCTAssertFalse(rows.contains { $0.isIgnored })
+    }
+}

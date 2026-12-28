@@ -267,11 +267,13 @@ struct TerminalTheme {
     /// The 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then their bright versions.
     let ansi: [UInt32]
 
+    /// GoLand "Darcula" console colours (CONSOLE_*_OUTPUT; white = CONSOLE_GRAY, bright black = CONSOLE_DARKGRAY,
+    /// bright white = CONSOLE_WHITE, as IntelliJ maps the 16 ANSI slots).
     static let dark = TerminalTheme(
-        background: 0x1E1F22, foreground: 0xBCBEC4, cursor: 0x548AF7,
-        selection: NSColor(hex: 0x2F65CA, alpha: 0.55),
-        ansi: [0x2B2D30, 0xF75464, 0x6AAB73, 0xD6BF55, 0x56A8F5, 0xC77DBB, 0x2AACB8, 0xBCBEC4,
-               0x6F737A, 0xFA6675, 0x7EC482, 0xE0CE6B, 0x70B7FF, 0xD897CE, 0x4FC4CF, 0xF0F1F2])
+        background: 0x2B2B2B, foreground: 0xBBBBBB, cursor: 0xBBBBBB,
+        selection: NSColor(hex: 0x214283),
+        ansi: [0x000000, 0xF0524F, 0x5C962C, 0xA68A0D, 0x3993D4, 0xA771BF, 0x00A3A3, 0x808080,
+               0x595959, 0xFF4050, 0x4FC414, 0xE5BF00, 0x1FB0FF, 0xED7EED, 0x00E5E5, 0xFFFFFF])
 
     static let light = TerminalTheme(
         background: 0xFFFFFF, foreground: 0x1F2329, cursor: 0x3574F0,

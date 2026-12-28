@@ -681,6 +681,31 @@ final class CodeCanvasView: NSView {
     }
     private var annotationLabels: [Int32: CTLine] = [:]
     private var hoveredAnnotationLine: Int?
+
+    /// GoLand-style implementation icons (I↑ implements / I↓ implemented by) in the right pane's gutter, keyed by
+    /// right-side line. A marker is drawn only while its line still reads `lineText`.
+    var implementationMarkers: [Int: ImplementationMarker] = [:] {
+        didSet {
+            guard implementationMarkers != oldValue else { return }
+            if let hovered = hoveredImplementationMarker, implementationMarkers[hovered] == nil {
+                setHoveredImplementationMarker(nil)
+            }
+            panes[1].dropGutterTiles()
+            invalidate(.scroll)
+        }
+    }
+    /// Keeps the markers' column between the right pane's line numbers and its text (live Go files with LSP),
+    /// so the text does not shift when the answers arrive.
+    var reservesImplementationMarkerColumn = false {
+        didSet {
+            guard reservesImplementationMarkerColumn != oldValue else { return }
+            stickyRenderEpoch &+= 1
+            panes[1].dropGutterTiles()
+            container?.updateDocumentSize()
+            invalidate([.geometry, .scroll, .decor, .selection])
+        }
+    }
+    private var hoveredImplementationMarker: Int?
     /// Counts edits of the right side, so that work started before one can tell it is out of date.
     private(set) var editCount = 0
 
@@ -1572,6 +1597,26 @@ final class CodeCanvasView: NSView {
         return (CGFloat(digits(doc.maxDisplayLineNumber)) * codeFont.charWidth).rounded(.up) + 20
     }
 
+    /// Side of an implementation icon: GoLand's 12 pt gutter icon, scaled with the code font like the IDE does.
+    private var implementationIconSize: CGFloat {
+        min(18, max(10, (12 * codeFont.size / 13).rounded()))
+    }
+
+    /// Width of the implementation icon column after the right pane's line numbers (0 when not reserved).
+    private var implementationMarkerWidth: CGFloat {
+        guard reservesImplementationMarkerColumn, mode != .unified, document != nil else { return 0 }
+        return implementationIconSize + 2
+    }
+
+    /// Where the icon column starts inside the right pane's gutter (after `shift`, the Annotate column): just past the
+    /// line numbers, which end 10 pt before `gutterWidth`.
+    private func implementationColumnStart(shift: CGFloat) -> CGFloat {
+        shift + gutterWidth - 5
+    }
+
+    /// The right pane's gutter: line numbers, then the implementation icon column.
+    private var rightGutterWidth: CGFloat { gutterWidth + implementationMarkerWidth }
+
     private var paneWidth: CGFloat { floor((bounds.width - rulerWidth - connectorWidth) / 2) }
 
     private func textRect(_ pane: Side) -> CGRect {
@@ -1580,13 +1625,14 @@ final class CodeCanvasView: NSView {
         case .sideBySide:
             let half = paneWidth
             if pane == .left { return CGRect(x: 0, y: 0, width: max(0, half - g), height: h) }
-            let x = half + connectorWidth + a + g
+            let x = half + connectorWidth + a + rightGutterWidth
             return CGRect(x: x, y: 0, width: max(0, bounds.width - rulerWidth - x), height: h)
         case .unified:
             let x = a + unifiedGutterWidth
             return CGRect(x: x, y: 0, width: max(0, bounds.width - rulerWidth - x), height: h)
         case .single:
-            return CGRect(x: a + g, y: 0, width: max(0, bounds.width - rulerWidth - a - g), height: h)
+            let rg = rightGutterWidth
+            return CGRect(x: a + rg, y: 0, width: max(0, bounds.width - rulerWidth - a - rg), height: h)
         }
     }
 
@@ -1601,9 +1647,9 @@ final class CodeCanvasView: NSView {
     /// Position and width of a pane's gutter, relative to its band.
     private func gutterSpan(_ pane: Side) -> (x: CGFloat, width: CGFloat) {
         switch mode {
-        case .sideBySide: return pane == .left ? (paneWidth - gutterWidth, gutterWidth) : (0, annotationWidth + gutterWidth)
+        case .sideBySide: return pane == .left ? (paneWidth - gutterWidth, gutterWidth) : (0, annotationWidth + rightGutterWidth)
         case .unified: return (0, annotationWidth + unifiedGutterWidth)
-        case .single: return (0, annotationWidth + gutterWidth)
+        case .single: return (0, annotationWidth + rightGutterWidth)
         }
     }
 
@@ -1959,7 +2005,109 @@ final class CodeCanvasView: NSView {
                     let shown = useRelative ? (lineIdx == activeLine ? absNum : abs(lineIdx - activeLine)) : absNum
                     drawNumber(ctx, shown, rightEdge: rightEdge, y: CGFloat(row - firstRow) * lh)
                 }
+                if tile.pane == .right, implementationMarkerWidth > 0, !implementationMarkers.isEmpty {
+                    for row in firstRow...lastRow {
+                        guard let marker = visibleImplementationMarker(row: row) else { continue }
+                        drawImplementationIcon(marker.direction, in: ctx,
+                                               origin: implementationIconOrigin(shift: shift, rowTop: CGFloat(row - firstRow) * lh))
+                    }
+                }
             }
+        }
+    }
+
+    // MARK: Implementation markers
+
+    /// The marker shown on a row of the right pane, if its line still reads what it did when the marker was made.
+    private func visibleImplementationMarker(row: Int) -> ImplementationMarker? {
+        guard let doc = document, let line = rightLine(row: row), let marker = implementationMarkers[line],
+              line < doc.right.lines.count, doc.right.lines[line] == marker.lineText else { return nil }
+        return marker
+    }
+
+    /// Top-left of the icon in a gutter tile's (flipped, y-down) coordinates.
+    private func implementationIconOrigin(shift: CGFloat, rowTop: CGFloat) -> CGPoint {
+        let size = implementationIconSize
+        let columnStart = implementationColumnStart(shift: shift)
+        return CGPoint(x: (columnStart + (implementationMarkerWidth - size) / 2).rounded(),
+                       y: (rowTop + (codeFont.lineHeight - size) / 2).rounded())
+    }
+
+    /// Draws GoLand's classic `gutter/implementingMethod` / `implementedMethod` icon (12×12 SVG, Apache 2.0):
+    /// a green "I" badge with a red up arrow (implements) or a grey down arrow (implemented by).
+    private func drawImplementationIcon(_ direction: ImplementationMarker.Direction, in ctx: CGContext, origin: CGPoint) {
+        let scale = implementationIconSize / 12
+        ctx.saveGState()
+        ctx.translateBy(x: origin.x, y: origin.y)
+        ctx.scaleBy(x: scale, y: scale)
+        // Badge: circle (4, 6) r 4, #62B543 at 70 %.
+        ctx.setFillColor(NSColor(hex: 0x62B543, alpha: 0.7).cgColor)
+        ctx.fillEllipse(in: CGRect(x: 0, y: 2, width: 8, height: 8))
+        // The "I".
+        let glyph = CGMutablePath()
+        glyph.addLines(between: [
+            CGPoint(x: 4, y: 4.8), CGPoint(x: 4, y: 7.2), CGPoint(x: 5, y: 7.2), CGPoint(x: 5, y: 8),
+            CGPoint(x: 2, y: 8), CGPoint(x: 2, y: 7.2), CGPoint(x: 3, y: 7.2), CGPoint(x: 3, y: 4.8),
+            CGPoint(x: 2, y: 4.8), CGPoint(x: 2, y: 4), CGPoint(x: 5, y: 4), CGPoint(x: 5, y: 4.8),
+        ])
+        glyph.closeSubpath()
+        ctx.addPath(glyph)
+        ctx.setFillColor(NSColor(hex: 0x231F20, alpha: 0.7).cgColor)
+        ctx.fillPath()
+        // Arrow: shaft x 9…10, head 7…12; pointing down for "implemented by", mirrored up for "implements".
+        let down: [CGPoint] = [
+            CGPoint(x: 10, y: 9), CGPoint(x: 12, y: 9), CGPoint(x: 9.5, y: 12), CGPoint(x: 7, y: 9),
+            CGPoint(x: 9, y: 9), CGPoint(x: 9, y: 0), CGPoint(x: 10, y: 0),
+        ]
+        let arrow = CGMutablePath()
+        arrow.addLines(between: direction == .implementedBy ? down : down.map { CGPoint(x: $0.x, y: 12 - $0.y) })
+        arrow.closeSubpath()
+        ctx.addPath(arrow)
+        let arrowColor: UInt32 = direction == .implements
+            ? (theme.isDark ? 0xC75450 : 0xDB5860)
+            : (theme.isDark ? 0xAFB1B3 : 0x6E6E6E)
+        ctx.setFillColor(NSColor(hex: arrowColor).cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    /// The right-side line whose implementation icon is under `point`.
+    private func implementationMarkerHit(at point: CGPoint) -> Int? {
+        let width = implementationMarkerWidth
+        guard width > 0, !implementationMarkers.isEmpty else { return nil }
+        let bandX = bandRect(.right).minX + gutterSpan(.right).x
+        let columnStart = bandX + implementationColumnStart(shift: annotationWidth)
+        guard point.x >= columnStart - 3, point.x < columnStart + width + 3 else { return nil }
+        let row = Int(floor((point.y + resolveScroll().right) / codeFont.lineHeight))
+        guard let marker = visibleImplementationMarker(row: row) else { return nil }
+        return marker.line
+    }
+
+    private func setHoveredImplementationMarker(_ line: Int?) {
+        guard line != hoveredImplementationMarker else { return }
+        hoveredImplementationMarker = line
+        guard let line, let marker = implementationMarkers[line] else {
+            toolTip = nil
+            return
+        }
+        toolTip = Self.implementationTooltip(for: marker)
+    }
+
+    static func implementationTooltip(for marker: ImplementationMarker) -> String {
+        let n = marker.count
+        switch marker.kind {
+        case .method:
+            return n == 1
+                ? L("Implements an interface method — click to go to it", "实现了接口方法 — 点击跳转")
+                : L("Implements \(n) interface methods — click to choose", "实现了 \(n) 个接口方法 — 点击选择跳转")
+        case .concreteType:
+            return n == 1
+                ? L("Implements an interface — click to go to it", "实现了接口 — 点击跳转")
+                : L("Implements \(n) interfaces — click to choose", "实现了 \(n) 个接口 — 点击选择跳转")
+        case .interfaceType, .interfaceMethod:
+            return n == 1
+                ? L("Has an implementation — click to go to it", "有 1 个实现 — 点击跳转")
+                : L("Has \(n) implementations — click to choose", "有 \(n) 个实现 — 点击选择跳转")
         }
     }
 
@@ -4846,8 +4994,11 @@ final class CodeCanvasView: NSView {
             ? point.flatMap(moveConnectorHit(at:))
             : nil
         if moveConnector?.pairID != hoveredMoveConnector { hoveredMoveConnector = moveConnector?.pairID }
+        let implementationLine = point.flatMap(implementationMarkerHit(at:))
+        setHoveredImplementationMarker(implementationLine)
         let lspHoverModifiers = event.map { Self.isLSPHoverModifiers($0.modifierFlags) } ?? false
         let buttonHit = hit != nil || tick != nil || conflict != nil || moveBadge != nil || foldHit != nil || moveConnector != nil || line != nil
+            || implementationLine != nil
         if let point, lspHoverModifiers, !buttonHit {
             updateLSPHover(at: point)
         } else {
@@ -4857,7 +5008,7 @@ final class CodeCanvasView: NSView {
         guard let point else { return }
         if hit != nil || tick != nil || conflict != nil {
             NSCursor.arrow.set()
-        } else if moveBadge != nil || moveConnector != nil || foldHit != nil || line != nil || lspHover != nil {
+        } else if moveBadge != nil || moveConnector != nil || foldHit != nil || line != nil || lspHover != nil || implementationLine != nil {
             NSCursor.pointingHand.set()
         } else if annotationWidth > 0, point.x >= annotationX, point.x < annotationX + annotationWidth {
             NSCursor.arrow.set()
@@ -5155,6 +5306,11 @@ final class CodeCanvasView: NSView {
         }
         if let hit = moveConnectorHit(at: point) {
             pressedMoveConnector = hit
+            return
+        }
+        if event.clickCount == 1, let line = implementationMarkerHit(at: point), let marker = implementationMarkers[line] {
+            // Same lookup as ⌥⌘+Click on the name: one target jumps, several open the picker.
+            delegate?.canvas(self, goToImplementationAt: marker.line, character: marker.column)
             return
         }
         if annotationWidth > 0, point.x >= annotationX, point.x < annotationX + annotationWidth {

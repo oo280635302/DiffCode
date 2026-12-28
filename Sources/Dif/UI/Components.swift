@@ -2058,21 +2058,38 @@ struct StatBadge: View {
     }
 }
 
-/// Tiny corner badge overlaid on folder and file icons for symbolic links (or broken links).
+/// GoLand's new-UI symlink overlay (`expui/nodes/symlink.svg`, Apache 2.0): a thin arrow pointing out of the icon's
+/// top-right corner, drawn over the folder or file glyph on a 16×16 grid scaled to the icon.
+private struct SymlinkArrowShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = min(rect.width, rect.height) / 16
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.maxX - (16 - x) * unit, y: rect.minY + y * unit) }
+        var path = Path()
+        path.move(to: p(11.5, 0.5))
+        path.addLine(to: p(15.5, 0.5))
+        path.addLine(to: p(15.5, 4.5))
+        path.move(to: p(15.5, 0.5))
+        path.addLine(to: p(10.5, 5.5))
+        return path
+    }
+}
+
+/// The symlink arrow over an icon, with a hairline of the panel's colour around it so it reads on any glyph.
+/// A broken link (no target) keeps it, in the warning colour.
 private struct SymlinkBadge: View {
     var iconSize: CGFloat
     var isBroken: Bool
-    var scale: CGFloat = 0.6
 
     var body: some View {
-        let badgeSize = max(7, iconSize * scale)
-        Image(systemName: isBroken ? "exclamationmark" : "arrow.up.right")
-            .font(.system(size: max(5.5, iconSize * (scale - 0.13)), weight: .heavy))
-            .foregroundStyle(isBroken ? Color.status(.untracked) : Color.difText)
-            .frame(width: badgeSize, height: badgeSize)
-            .background(Circle().fill(Color.difPanel))
-            .overlay(Circle().stroke(Color.difText3.opacity(0.45), lineWidth: 0.5))
-            .offset(x: 2.5, y: 1.5)
+        let width = max(1, (iconSize + 3) / 16)
+        ZStack {
+            SymlinkArrowShape()
+                .stroke(Color.difPanel, style: StrokeStyle(lineWidth: width * 3, lineCap: .round, lineJoin: .round))
+            SymlinkArrowShape()
+                .stroke(isBroken ? Color.status(.untracked) : Color.difSymlinkArrow,
+                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -2084,15 +2101,13 @@ struct FolderIcon: View {
 
     var body: some View {
         let baseColor = isBroken ? Color.status(.untracked) : Color(NSColor(hex: 0x7C9CCB))
-        ZStack(alignment: .bottomTrailing) {
-            Image(systemName: "folder.fill")
-                .font(.ui(size: size))
-                .foregroundStyle(baseColor)
-            if isSymlink {
-                SymlinkBadge(iconSize: size, isBroken: isBroken, scale: 0.62)
+        Image(systemName: "folder.fill")
+            .font(.ui(size: size))
+            .foregroundStyle(baseColor)
+            .frame(width: UI.s(size + 3), height: UI.s(size + 2))
+            .overlay {
+                if isSymlink { SymlinkBadge(iconSize: UI.s(size), isBroken: isBroken).offset(x: 1.5, y: -1.5) }
             }
-        }
-        .frame(width: UI.s(size + 3), height: UI.s(size + 2))
     }
 }
 
@@ -2124,15 +2139,13 @@ struct FileIcon: View {
     var body: some View {
         let ext = (path as NSString).pathExtension.lowercased()
         let entry = Self.table[ext] ?? ("doc.fill", 0x8C93A1)
-        ZStack(alignment: .bottomTrailing) {
-            Image(systemName: entry.0)
-                .font(.ui(size: size))
-                .foregroundStyle(isBroken ? Color.status(.untracked) : Color(NSColor(hex: entry.1)))
-            if isSymlink {
-                SymlinkBadge(iconSize: size, isBroken: isBroken, scale: 0.58)
+        Image(systemName: entry.0)
+            .font(.ui(size: size))
+            .foregroundStyle(isBroken ? Color.status(.untracked) : Color(NSColor(hex: entry.1)))
+            .frame(width: UI.s(size + 5), height: UI.s(size + 4))
+            .overlay {
+                if isSymlink { SymlinkBadge(iconSize: UI.s(size), isBroken: isBroken).offset(x: 1, y: -1) }
             }
-        }
-        .frame(width: UI.s(size + 5), height: UI.s(size + 4))
     }
 }
 

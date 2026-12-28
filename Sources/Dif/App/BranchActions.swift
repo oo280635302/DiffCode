@@ -233,6 +233,11 @@ extension AppStore {
     /// Brings every remote's branches up to date.
     func fetch(in project: Project? = nil) {
         guard let project = project ?? currentProject else { return }
+        if project.isSubversion {
+            showToast(L("Subversion has nothing to fetch · Update Project brings in new revisions",
+                        "SVN 没有“获取”这一步 · 用“更新项目”拉取新修订"))
+            return
+        }
         runActivity(L("Fetching…", "正在获取…"), cancellable: true, in: project) { [weak self] in
             do {
                 try await Git.fetch(in: project.url)
@@ -254,6 +259,10 @@ extension AppStore {
     /// Update Project: brings the upstream's commits into the current branch.
     func pull(in project: Project? = nil, mode: PullMode = .configured, autostash: Bool = false) {
         guard let project = project ?? currentProject else { return }
+        if project.isSubversion {
+            updateSubversion(in: project)
+            return
+        }
         guard let branch = project.status.branch else {
             showToast(L("No branch is checked out (detached HEAD) · nothing to pull into", "当前不在任何分支上（游离 HEAD）· 无法拉取"))
             return
@@ -348,6 +357,11 @@ extension AppStore {
     /// - Parameter autoReconcile: when true (Commit & Push), automatically pulls & integrates incoming commits
     ///   instead of halting on the divergent-branches dialog.
     func push(in project: Project? = nil, autoReconcile: Bool = false) {
+        if (project ?? currentProject)?.isSubversion == true {
+            showToast(L("A Subversion commit is already on the server · nothing to push",
+                        "SVN 提交时已直接进入服务器 · 无需推送"))
+            return
+        }
         guard let project = project ?? currentProject else { return }
         guard let branch = project.status.branch else {
             showToast(L("No branch is checked out (detached HEAD) · nothing to push", "当前不在任何分支上（游离 HEAD）· 无法推送"))

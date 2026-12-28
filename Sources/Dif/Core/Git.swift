@@ -242,6 +242,37 @@ enum Git {
         var trustCommand: String?
     }
 
+    /// What adding `directory` as projects means: its repositories (`repositories(for:)`); or, when it holds none and
+    /// git has no objection to raise, the folder itself as a plain project (files, editor, terminal, agents; no Git).
+    /// Empty when git refuses the folder (`refusal(at:)`), which is then worth telling the user rather than hiding.
+    static func projectRoots(for directory: URL) async -> [URL] {
+        // Inside a Git repository: that repository (and those in it), as always.
+        if await repositoryRoot(for: directory) != nil { return await repositories(for: directory) }
+        // Inside a Subversion working copy: its root, as a repository's root would be.
+        if let workingCopy = SVN.workingCopyRoot(containing: directory) { return [workingCopy] }
+        // A plain folder: the Git repositories and Subversion working copies in it, each a project.
+        var seen = Set<String>()
+        let found = (await repositories(for: directory) + SVN.nestedWorkingCopies(in: directory))
+            .filter { seen.insert($0.standardizedFileURL.path).inserted }
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        if !found.isEmpty { return found }
+        if await refusal(at: directory) != nil { return [] }
+        return [directory.standardizedFileURL]
+    }
+
+    /// What a project root `projectRoots(for:)` returned is kept by.
+    static func projectVCS(of root: URL) async -> ProjectVCS {
+        if await repositoryRoot(for: root) != nil { return .git }
+        if SVN.isWorkingCopyRoot(root) { return .svn }
+        return .none
+    }
+
+    /// The plain folder `projectRoots(for:)` returned, if that is what it returned (a single root in no repository).
+    static func plainFolderRoot(in roots: [URL]) async -> URL? {
+        guard roots.count == 1, await projectVCS(of: roots[0]) == .none else { return nil }
+        return roots[0]
+    }
+
     /// Asks git why the folder is no repository. Nil when it simply is none (or is one after all): "No Git repository
     /// found there" is then the truth. Otherwise git's reason, such as a repository owned by another user, which git
     /// refuses unless trusted with `safe.directory` (issue #7: a repository inside WSL, opened from Windows).
@@ -963,20 +994,59 @@ extension Git {
 
     /// Every tracked and untracked file, relative to the repository root.
     /// Pass `includeIgnored: true` to include files matched by `.gitignore` (still excludes `.git/`).
+    /// A plain folder (no repository) is listed the same way, through `plainFolderEnvironment`.
     static func listFiles(in dir: URL, includeIgnored: Bool = false) async -> [String] {
         var args = ["ls-files", "-z", "--cached", "--others"]
         if !includeIgnored {
             args.append("--exclude-standard")
         }
-        guard let data = try? await run(args, in: dir) else { return [] }
+        let data: Data
+        var limit = Int.max
+        if let listed = try? await run(args, in: dir) {
+            data = listed
+        } else if await repositoryRoot(for: dir) == nil, let environment = await plainFolderEnvironment(for: dir),
+                  let listed = try? await run(args, in: dir, environment: environment) {
+            data = listed
+            limit = plainFolderFileLimit
+        } else {
+            return []
+        }
         var seen = Set<String>()
         var files: [String] = []
         for token in data.split(separator: 0, omittingEmptySubsequences: true) {
             let path = String(decoding: token, as: UTF8.self)
             guard !path.hasSuffix("/") else { continue }
             if seen.insert(path).inserted { files.append(path) }
+            if files.count >= limit { break }
         }
         return files
+    }
+
+    /// Most files a plain folder lists (a folder like the home folder could otherwise list millions).
+    static let plainFolderFileLimit = 200_000
+
+    /// Lets git list a folder that is no repository, `.gitignore` files and all, by giving it an empty repository of
+    /// DiffCode's own (in Caches) as `GIT_DIR` and the folder as its work tree. Nothing is written in the folder.
+    static func plainFolderEnvironment(for dir: URL) async -> [String: String]? {
+        guard let gitDir = await emptyIndexRepository() else { return nil }
+        return ["GIT_DIR": gitDir.path, "GIT_WORK_TREE": dir.standardizedFileURL.path]
+    }
+
+    private static let emptyIndexRepositoryURL: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        return caches.appendingPathComponent("DiffCode", isDirectory: true)
+            .appendingPathComponent("plain-folder-index.git", isDirectory: true)
+    }()
+
+    /// The empty bare repository behind `plainFolderEnvironment`, created on first use.
+    static func emptyIndexRepository() async -> URL? {
+        guard let url = emptyIndexRepositoryURL else { return nil }
+        if FileManager.default.fileExists(atPath: url.appendingPathComponent("HEAD").path) { return url }
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        guard (try? await run(["init", "--bare", "--quiet", url.path], in: url.deletingLastPathComponent())) != nil else {
+            return nil
+        }
+        return url
     }
 
     /// Returns true when any path (or file under a directory) in `paths` is currently tracked in the Git index.
@@ -1013,7 +1083,9 @@ extension Git {
     /// Streams `git grep` matches. Covers tracked and untracked files while honouring .gitignore.
     static func grep(_ pattern: String, options: GrepOptions, in dir: URL, limit: Int,
                      onHits: @escaping @Sendable ([GrepHit]) -> Void) async throws {
-        var args = ["grep", "-n", "--column", "-I", "--untracked", "--null", "--no-color"]
+        var args = ["grep", "-n", "--column", "-I", "--null", "--no-color"]
+        // A plain folder is searched without a repository, still honouring its .gitignore files.
+        args += await repositoryRoot(for: dir) == nil ? ["--no-index", "--exclude-standard"] : ["--untracked"]
         args.append(options.regex ? "-E" : "-F")
         if !options.caseSensitive { args.append("-i") }
         if options.wholeWord { args.append("-w") }

@@ -2160,10 +2160,10 @@ enum DiffLoader {
             }
         case .commit(let hash, let parent):
             if request.kind != .deleted,
-               let newBlob = await Git.blob(rev: hash, path: request.path, in: root) {
+               let newBlob = await RepositoryContent.blob(rev: hash, path: request.path, in: root) {
                 data = newBlob
             } else if let parent,
-                      let oldBlob = await Git.blob(rev: parent, path: request.oldPath ?? request.path, in: root) {
+                      let oldBlob = await RepositoryContent.blob(rev: parent, path: request.oldPath ?? request.path, in: root) {
                 data = oldBlob
             } else {
                 data = nil
@@ -2173,7 +2173,7 @@ enum DiffLoader {
                let newBlob = await Git.blob(rev: last.hash, path: last.path, in: root) {
                 data = newBlob
             } else if let first = steps.first, let parent = first.parent,
-                      let oldBlob = await Git.blob(rev: parent, path: first.oldPath ?? request.oldPath ?? request.path, in: root) {
+                      let oldBlob = await RepositoryContent.blob(rev: parent, path: first.oldPath ?? request.oldPath ?? request.path, in: root) {
                 data = oldBlob
             } else {
                 data = nil
@@ -2302,7 +2302,7 @@ enum DiffLoader {
                 message.rightTitle = rightTitle
                 return message
             }
-            async let old: Data? = hasOld ? Git.blob(rev: base, path: request.oldPath ?? request.path, in: root) : nil
+            async let old: Data? = hasOld ? RepositoryContent.blob(rev: base, path: request.oldPath ?? request.path, in: root) : nil
             oldData = await old
             if hasNew {
                 if let linkInfo,
@@ -2326,12 +2326,12 @@ enum DiffLoader {
         case .commit(let hash, let parent):
             let hasOld = request.kind != .added && request.kind != .untracked && parent != nil
             let hasNew = request.kind != .deleted
-            async let old: Data? = hasOld ? Git.blob(rev: parent ?? "", path: request.oldPath ?? request.path, in: root) : nil
-            async let new: Data? = hasNew ? Git.blob(rev: hash, path: request.path, in: root) : nil
+            async let old: Data? = hasOld ? RepositoryContent.blob(rev: parent ?? "", path: request.oldPath ?? request.path, in: root) : nil
+            async let new: Data? = hasNew ? RepositoryContent.blob(rev: hash, path: request.path, in: root) : nil
             oldData = await old
             newData = await new
-            leftTitle = parent.map { String($0.prefix(7)) } ?? L("Empty", "空")
-            rightTitle = String(hash.prefix(7))
+            leftTitle = parent.map { RepositoryContent.title($0, in: root) } ?? L("Empty", "空")
+            rightTitle = RepositoryContent.title(hash, in: root)
 
         case .commitSteps(let steps):
             let resolution = await resolveCommitSteps(steps, in: root)

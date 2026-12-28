@@ -28,6 +28,10 @@ enum TokenKind: UInt8, CaseIterable, Sendable {
     case builtinType      // 23: Go predeclared builtin types (int64, bool, string, error, ...)
     case exportedType     // 24: exported Go types / structs
     case exportedProperty // 25: exported Go struct fields
+    case functionDeclaration         // 26: unexported Go func/method name at its declaration (`func name(` / `func (r T) name(`)
+    case exportedFunctionDeclaration // 27: exported Go func/method name at its declaration
+    case builtinConstant             // 28: Go predeclared constants (nil, true, false, iota)
+    case receiver                    // 29: Go method receiver (`func (r *T)` and `r` inside that method)
 }
 
 /// A coloured run inside one line, in UTF-16 units (what CoreText wants).
@@ -833,7 +837,7 @@ enum Highlighter {
                             } else if spec.builtinKeywords.contains(word) {
                                 kind = .builtin
                             } else if spec.constantKeywords.contains(word) {
-                                kind = .constant
+                                kind = .builtinConstant
                                 typeish = false
                             }
                         }
@@ -1095,10 +1099,10 @@ enum Highlighter {
         switch decl {
         case .funcOrReceiver:
             goDecl = .funcParams
-            return exported ? .exportedFunction : .function
+            return exported ? .exportedFunctionDeclaration : .functionDeclaration
         case .methodName:
             goDecl = .funcParams
-            return exported ? .exportedFunction : .method
+            return exported ? .exportedFunctionDeclaration : .functionDeclaration
         case .packageName:
             return .namespace
         case .importAlias:
@@ -1394,7 +1398,7 @@ enum Highlighter {
             p += 1
         }
         if topIdents.count >= 2 {
-            emit(&spans, topIdents[0].0, topIdents[0].1, .parameter)
+            emit(&spans, topIdents[0].0, topIdents[0].1, .receiver)
             let last = topIdents.last!
             emit(&spans, last.0, last.1, isGoExported(buf, start: last.0, end: last.1) ? .exportedType : .type)
         } else if let only = topIdents.first {

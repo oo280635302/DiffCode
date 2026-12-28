@@ -349,7 +349,7 @@ enum WorkingTree {
         guard let attributes = try? fm.attributesOfItem(atPath: url.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               let new = try? Data(contentsOf: url),
-              let old = await Git.blob(rev: base, path: request.oldPath ?? request.path, in: root) else { return .stale }
+              let old = await RepositoryContent.blob(rev: base, path: request.oldPath ?? request.path, in: root) else { return .stale }
         if HunkPatch.isUTF16(old) || HunkPatch.isUTF16(new) {
             throw Failure(message: L("UTF-16 files can only be rolled back as a whole.", "UTF-16 文件只能整个回滚。"))
         }
@@ -518,5 +518,51 @@ enum WorkingTree {
         }
         try? await git(["add", "-A"], paths: present + indexedAbsent, in: record.root)
         return (restored, skipped)
+    }
+}
+
+// MARK: - Subversion
+
+extension WorkingTree {
+    /// Rolls back files of a Subversion working copy to BASE with `svn revert`, keeping copies first so ⌘Z brings
+    /// the edits back. A newly added file stays on disk, unversioned (as a staged new file does in git).
+    static func rollbackSubversion(_ changes: [FileChange], in root: URL) async throws -> (record: Record, failure: Error?) {
+        let fm = FileManager.default
+        let targets = changes.filter { $0.kind != .untracked }
+        guard !targets.isEmpty else {
+            throw Failure(message: L("Nothing here can be rolled back.", "这里没有可以回滚的内容。"))
+        }
+        var record = Record(root: root)
+        let directory = try makeBackupDirectory()
+        record.directory = directory
+        for (index, change) in targets.enumerated() {
+            let url = root.appendingPathComponent(change.path)
+            var backup: URL?
+            if stamp(url) != nil {
+                let copy = directory.appendingPathComponent(String(index))
+                try fm.copyItem(at: url, to: copy)
+                backup = copy
+            }
+            record.entries.append(Entry(path: change.path, backup: backup))
+        }
+        var failure: Error?
+        do {
+            try await SVN.revert(targets.map(\.path), in: root)
+        } catch {
+            failure = error
+        }
+        for index in record.entries.indices {
+            record.entries[index].after = stamp(root.appendingPathComponent(record.entries[index].path))
+        }
+        return (record, failure)
+    }
+
+    /// Moves new files of a Subversion working copy to the Trash: added ones are unscheduled first (`svn revert`).
+    static func trashSubversion(_ changes: [FileChange], in root: URL) async throws -> (record: Record, failed: [String]) {
+        let added = changes.filter { $0.kind == .added }.map(\.path)
+        try await SVN.revert(added, in: root)
+        let unversioned = changes.filter { $0.kind == .added || $0.kind == .untracked }
+            .map { FileChange(path: $0.path, oldPath: nil, kind: .untracked) }
+        return try await trash(unversioned, in: root)
     }
 }

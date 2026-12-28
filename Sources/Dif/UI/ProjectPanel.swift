@@ -128,6 +128,10 @@ struct ProjectTabsHeader: View {
             ))
         })
 
+        // A plain folder (no repository) has only its files.
+        // Subversion has no AI groups; a plain folder (no repository) has only its files.
+        tabOptions = tabOptions.filter { project.vcs.allows($0.value) }
+
         return HStack(spacing: 4) {
             GlassSegmentedControl(
                 options: tabOptions,

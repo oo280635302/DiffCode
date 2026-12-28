@@ -82,18 +82,21 @@ enum SyntaxOverlay {
         switch span.kind {
         case .function, .method:
             if mods.contains(.defaultLibrary) { return .builtin }
+            // gopls marks the name in `func name(` / `func (r T) name(` with `definition`.
+            if mods.contains(.definition) || mods.contains(.declaration) {
+                return isExported ? .exportedFunctionDeclaration : .functionDeclaration
+            }
             if isExported { return .exportedFunction }
             return span.kind == .method ? .method : .function
 
         case .builtin:
             if LanguageSpec.go.builtinTypeKeywords.contains(token) { return .builtinType }
-            if LanguageSpec.go.constantKeywords.contains(token) { return .constant }
+            if LanguageSpec.go.constantKeywords.contains(token) { return .builtinConstant }
             return .builtin
 
         case .constant:
-            if mods.contains(.defaultLibrary) || LanguageSpec.go.constantKeywords.contains(token) {
-                return .constant
-            }
+            if LanguageSpec.go.constantKeywords.contains(token) { return .builtinConstant }
+            if mods.contains(.defaultLibrary) { return .constant }
             return isExported ? .exportedConstant : .constant
 
         case .type:
@@ -105,29 +108,32 @@ enum SyntaxOverlay {
             return mods.contains(.defaultLibrary) ? .builtinType : .interface
 
         case .parameter:
+            // Newer gopls reports receivers as `parameter`; keep the receiver colour the lexer or method context gave it.
+            if base.contains(where: { $0.start == span.start && $0.length == span.length && $0.kind == .receiver }) {
+                return .receiver
+            }
+            if let recv = goReceiver, token == recv { return .receiver }
             return .parameter
 
         case .property:
             return isExported ? .exportedProperty : .property
 
         case .variable:
+            if LanguageSpec.go.constantKeywords.contains(token) { return .builtinConstant }
             if mods.contains(.readonly) {
-                if mods.contains(.defaultLibrary) || LanguageSpec.go.constantKeywords.contains(token) {
-                    return .constant
-                }
+                if mods.contains(.defaultLibrary) { return .constant }
                 return isExported ? .exportedConstant : .constant
             }
-            if mods.contains(.defaultLibrary) {
-                return LanguageSpec.go.constantKeywords.contains(token) ? .constant : .builtin
-            }
-            // Preserve Go method receiver parameter highlighted by the static lexer (`func (m *T)`),
+            if mods.contains(.defaultLibrary) { return .builtin }
+            // Preserve Go method receiver / parameter highlighted by the static lexer (`func (m *T)`),
             // since gopls emits method receivers as `variable`.
-            if base.contains(where: { $0.start == span.start && $0.length == span.length && $0.kind == .parameter }) {
-                return .parameter
+            if let lexed = base.first(where: { $0.start == span.start && $0.length == span.length
+                && ($0.kind == .receiver || $0.kind == .parameter) }) {
+                return lexed.kind
             }
             // Active Go method receiver referenced inside the method body (`m.lock.Lock()`, `m.state.Signups`):
             if let recv = goReceiver, !mods.contains(.definition), token == recv {
-                return .parameter
+                return .receiver
             }
             // Struct literal field key (`Channel: value`, `OnMsg: cb`, `lock: 1`, excluding `:=`):
             if let colonIndex = nextNonSpaceIndex(in: utf16, from: end),

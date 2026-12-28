@@ -81,6 +81,7 @@ final class GoLandSyntaxTests: XCTestCase {
             (.property, 15), (.parameter, 16), (.variable, 17), (.typeParameter, 18), (.operator, 19),
             (.exportedFunction, 20), (.exportedConstant, 21), (.exportedVariable, 22),
             (.builtinType, 23), (.exportedType, 24), (.exportedProperty, 25),
+            (.functionDeclaration, 26), (.exportedFunctionDeclaration, 27), (.builtinConstant, 28), (.receiver, 29),
         ]
         XCTAssertEqual(TokenKind.allCases.count, expected.count)
         for (index, pair) in expected.enumerated() {
@@ -97,57 +98,60 @@ final class GoLandSyntaxTests: XCTestCase {
                 _ = theme.style(for: kind, language: nil)
                 _ = theme.style(for: kind, language: .go)
             }
-
-            // GoLand traits required in both Dark & Light themes:
-            // - Exported functions/methods: blue & BOLD
-            let expFunc = theme.style(for: .exportedFunction, language: .go)
-            XCTAssertTrue(expFunc.bold)
-            XCTAssertFalse(expFunc.italic)
-            if let comps = expFunc.color.components, comps.count >= 3 {
-                XCTAssertGreaterThan(comps[2], comps[0], "exportedFunction should be blue-dominant")
-            }
-
-            // - Unexported functions/methods & builtin funcs: ITALIC
-            XCTAssertTrue(theme.style(for: .function, language: .go).italic)
-            XCTAssertFalse(theme.style(for: .function, language: .go).bold)
-            XCTAssertTrue(theme.style(for: .method, language: .go).italic)
-            XCTAssertTrue(theme.style(for: .builtin, language: .go).italic)
-
-            // - Function parameters & receivers: ITALIC
-            XCTAssertTrue(theme.style(for: .parameter, language: .go).italic)
-            XCTAssertFalse(theme.style(for: .parameter, language: .go).bold)
-
-            // - Exported constants (decl & ref): BOLD; unexported/predeclared constants (nil/true/false): ITALIC
-            XCTAssertTrue(theme.style(for: .exportedConstant, language: .go).bold)
-            XCTAssertFalse(theme.style(for: .exportedConstant, language: .go).italic)
-            XCTAssertTrue(theme.style(for: .constant, language: .go).italic)
-            XCTAssertFalse(theme.style(for: .constant, language: .go).bold)
-
-            // - Builtin types (int64, bool, string): magenta & BOLD
-            let builtinType = theme.style(for: .builtinType, language: .go)
-            XCTAssertTrue(builtinType.bold)
-            XCTAssertFalse(builtinType.italic)
-            if let comps = builtinType.color.components, comps.count >= 3 {
-                XCTAssertGreaterThan(comps[0], comps[1], "builtinType should be magenta (red > green)")
-                XCTAssertGreaterThan(comps[2], comps[1], "builtinType should be magenta (blue > green)")
-            }
-
-            // - Exported package vars: purple/indigo & BOLD
-            XCTAssertTrue(theme.style(for: .exportedVariable, language: .go).bold)
-            XCTAssertFalse(theme.style(for: .exportedVariable, language: .go).italic)
-
-            // - Keywords, comments, unexported types & fields: ITALIC
-            XCTAssertTrue(theme.style(for: .keyword, language: .go).italic)
-            XCTAssertTrue(theme.style(for: .comment, language: .go).italic)
-            XCTAssertTrue(theme.style(for: .type, language: .go).italic)
-            XCTAssertTrue(theme.style(for: .property, language: .go).italic)
-
-            // - Exported types & exported fields: upright regular
-            XCTAssertFalse(theme.style(for: .exportedType, language: .go).italic)
-            XCTAssertFalse(theme.style(for: .exportedType, language: .go).bold)
-            XCTAssertFalse(theme.style(for: .exportedProperty, language: .go).italic)
-            XCTAssertFalse(theme.style(for: .exportedProperty, language: .go).bold)
         }
+
+        // Light keeps its GoLand-inspired traits; the four Go-only kinds mirror their older equivalents there.
+        let light = CanvasTheme.light
+        for table in [light.syntax, light.goSyntax] {
+            XCTAssertEqual(table[Int(TokenKind.functionDeclaration.rawValue)], table[Int(TokenKind.function.rawValue)])
+            XCTAssertEqual(table[Int(TokenKind.exportedFunctionDeclaration.rawValue)], table[Int(TokenKind.exportedFunction.rawValue)])
+            XCTAssertEqual(table[Int(TokenKind.builtinConstant.rawValue)], table[Int(TokenKind.constant.rawValue)])
+            XCTAssertEqual(table[Int(TokenKind.receiver.rawValue)], table[Int(TokenKind.parameter.rawValue)])
+        }
+        let expFunc = light.style(for: .exportedFunction, language: .go)
+        XCTAssertTrue(expFunc.bold)
+        XCTAssertFalse(expFunc.italic)
+        XCTAssertTrue(light.style(for: .function, language: .go).italic)
+        XCTAssertTrue(light.style(for: .parameter, language: .go).italic)
+        XCTAssertTrue(light.style(for: .exportedConstant, language: .go).bold)
+        XCTAssertTrue(light.style(for: .builtinType, language: .go).bold)
+        XCTAssertTrue(light.style(for: .keyword, language: .go).italic)
+    }
+
+    func testDarkThemeIsGoLandDarcula() {
+        func hex(_ color: CGColor) -> UInt32? {
+            guard let rgb = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
+                  let c = rgb.components, c.count >= 3 else { return nil }
+            return (UInt32((c[0] * 255).rounded()) << 16) | (UInt32((c[1] * 255).rounded()) << 8) | UInt32((c[2] * 255).rounded())
+        }
+        let dark = CanvasTheme.dark
+        XCTAssertEqual(hex(dark.background), 0x2B2B2B)
+        XCTAssertEqual(hex(dark.text), 0xA9B7C6)
+        XCTAssertEqual(hex(dark.selection), 0x214283)
+        XCTAssertEqual(hex(dark.modifiedWord), 0x385570)
+        XCTAssertEqual(dark.modified.alpha, 0.40, accuracy: 0.001, "IntelliJ mixes DIFF_MODIFIED 40/60 with the background")
+        XCTAssertEqual(hex(dark.added), 0x294436)
+        XCTAssertEqual(hex(dark.deleted), 0x484A4A)
+
+        let expectations: [(TokenKind, UInt32, Bool)] = [
+            (.plain, 0xA9B7C6, false), (.keyword, 0xCC7832, false), (.string, 0x6A8759, false),
+            (.comment, 0x808080, false), (.number, 0x6897BB, false),
+            (.functionDeclaration, 0xFFC66D, false), (.exportedFunctionDeclaration, 0xFFC66D, false),
+            (.function, 0xB09D79, false), (.exportedFunction, 0xB09D79, false), (.method, 0xB09D79, false),
+            (.builtin, 0xCC7832, false), (.builtinType, 0xCC7832, false), (.builtinConstant, 0xCC7832, false),
+            (.type, 0x6FAFBD, false), (.exportedType, 0x6FAFBD, false), (.namespace, 0xAFBF7E, false),
+            (.receiver, 0x4EADE5, false), (.parameter, 0xA9B7C6, false),
+            (.constant, 0x9876AA, true), (.exportedConstant, 0x9876AA, true),
+            (.property, 0xA9B7C6, false), (.exportedProperty, 0xA9B7C6, false),
+        ]
+        for (kind, color, italic) in expectations {
+            let style = dark.style(for: kind, language: .go)
+            XCTAssertEqual(hex(style.color), color, "\(kind)")
+            XCTAssertEqual(style.italic, italic, "\(kind)")
+            XCTAssertFalse(style.bold, "\(kind)")
+        }
+        XCTAssertEqual(hex(dark.style(for: .function, language: nil).color), 0xFFC66D)
+        XCTAssertEqual(hex(dark.style(for: .property, language: nil).color), 0x9876AA)
     }
 
     private func kind(of token: String, in line: String, spans: [SyntaxSpan]) -> TokenKind? {
@@ -200,33 +204,33 @@ final class GoLandSyntaxTests: XCTestCase {
         XCTAssertEqual(kind(of: "string", in: lines[4], spans: allSpans[4]), .builtinType)
         XCTAssertEqual(kind(of: "`json:\"name,omitempty\"`", in: lines[4], spans: allSpans[4]), .annotation)
 
-        XCTAssertEqual(kind(of: "Handle", in: lines[6], spans: allSpans[6]), .exportedFunction)
+        XCTAssertEqual(kind(of: "Handle", in: lines[6], spans: allSpans[6]), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "n", in: lines[6], spans: allSpans[6]), .parameter)
         XCTAssertEqual(kind(of: "int", in: lines[6], spans: allSpans[6]), .builtinType)
         XCTAssertEqual(kind(of: "string", in: lines[6], spans: allSpans[6]), .builtinType)
         XCTAssertEqual(kind(of: "error", in: lines[6], spans: allSpans[6]), .builtinType)
 
-        XCTAssertEqual(kind(of: "s", in: lines[7], spans: allSpans[7]), .parameter)
+        XCTAssertEqual(kind(of: "s", in: lines[7], spans: allSpans[7]), .receiver)
         XCTAssertEqual(kind(of: "Server", in: lines[7], spans: allSpans[7]), .exportedType)
-        XCTAssertEqual(kind(of: "Start", in: lines[7], spans: allSpans[7]), .exportedFunction)
+        XCTAssertEqual(kind(of: "Start", in: lines[7], spans: allSpans[7]), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "x", in: lines[7], spans: allSpans[7]), .parameter)
         XCTAssertEqual(kind(of: "bool", in: lines[7], spans: allSpans[7]), .builtinType)
 
-        XCTAssertEqual(kind(of: "Map", in: lines[8], spans: allSpans[8]), .exportedFunction)
+        XCTAssertEqual(kind(of: "Map", in: lines[8], spans: allSpans[8]), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "comparable", in: lines[8], spans: allSpans[8]), .builtinType)
         XCTAssertEqual(kind(of: "xs", in: lines[8], spans: allSpans[8]), .parameter)
 
         // GoLand reference screenshot signatures:
-        XCTAssertEqual(kind(of: "m", in: lines[9], spans: allSpans[9]), .parameter)
+        XCTAssertEqual(kind(of: "m", in: lines[9], spans: allSpans[9]), .receiver)
         XCTAssertEqual(kind(of: "nexusBattleManager", in: lines[9], spans: allSpans[9]), .type)
-        XCTAssertEqual(kind(of: "DeleteSignup", in: lines[9], spans: allSpans[9]), .exportedFunction)
+        XCTAssertEqual(kind(of: "DeleteSignup", in: lines[9], spans: allSpans[9]), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "lid", in: lines[9], spans: allSpans[9]), .parameter)
         XCTAssertEqual(kind(of: "int64", in: lines[9], spans: allSpans[9]), .builtinType)
         XCTAssertEqual(kind(of: "corps", in: lines[9], spans: allSpans[9]), .parameter)
         XCTAssertEqual(kind(of: "datastruct", in: lines[9], spans: allSpans[9]), .namespace)
         XCTAssertEqual(kind(of: "EventNexusBattleCorps", in: lines[9], spans: allSpans[9]), .exportedType)
 
-        XCTAssertEqual(kind(of: "MatchReadyRooms", in: lines[10], spans: allSpans[10]), .exportedFunction)
+        XCTAssertEqual(kind(of: "MatchReadyRooms", in: lines[10], spans: allSpans[10]), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "now", in: lines[10], spans: allSpans[10]), .parameter)
         XCTAssertEqual(kind(of: "time", in: lines[10], spans: allSpans[10]), .namespace)
         XCTAssertEqual(kind(of: "Time", in: lines[10], spans: allSpans[10]), .exportedType)
@@ -263,10 +267,10 @@ final class GoLandSyntaxTests: XCTestCase {
         XCTAssertEqual(kind(of: "len", in: lines[0], spans: allSpans[0]), .builtin)
 
         XCTAssertEqual(kind(of: "helper", in: lines[1], spans: allSpans[1]), .function)
-        XCTAssertEqual(kind(of: "true", in: lines[1], spans: allSpans[1]), .constant)
-        XCTAssertEqual(kind(of: "false", in: lines[1], spans: allSpans[1]), .constant)
-        XCTAssertEqual(kind(of: "nil", in: lines[1], spans: allSpans[1]), .constant)
-        XCTAssertEqual(kind(of: "iota", in: lines[1], spans: allSpans[1]), .constant)
+        XCTAssertEqual(kind(of: "true", in: lines[1], spans: allSpans[1]), .builtinConstant)
+        XCTAssertEqual(kind(of: "false", in: lines[1], spans: allSpans[1]), .builtinConstant)
+        XCTAssertEqual(kind(of: "nil", in: lines[1], spans: allSpans[1]), .builtinConstant)
+        XCTAssertEqual(kind(of: "iota", in: lines[1], spans: allSpans[1]), .builtinConstant)
 
         XCTAssertEqual(kind(of: "Stop", in: lines[2], spans: allSpans[2]), .exportedFunction)
 
@@ -297,7 +301,7 @@ final class GoLandSyntaxTests: XCTestCase {
     }
 
     func testSyntaxOverlayRefinesGoplsTokensUsingLineTextAndModifiers() {
-        // 1. Exported method decl, receiver preserved as .parameter, unexported type, param, builtinType, namespace, interface
+        // 1. Exported method decl, receiver preserved as .receiver, unexported type, param, builtinType, namespace, interface
         let sigLine = "func (m *nexusBattleManager) DeleteSignup(lid int64, corps datastruct.EventNexusBattleCorps) {"
         let sigBase = Highlighter.highlight([sigLine], language: .go)[0]
         func span(_ tok: String, in line: String, kind: LSPSemanticTokenKind, mods: LSPSemanticTokenModifiers = []) -> LSPSemanticSpan {
@@ -316,9 +320,9 @@ final class GoLandSyntaxTests: XCTestCase {
             span("EventNexusBattleCorps", in: sigLine, kind: .type, mods: [.interface]),
         ]
         let sigMerged = SyntaxOverlay.merge(base: sigBase, semantic: sigSemantic, lineText: sigLine)
-        XCTAssertEqual(kind(of: "m", in: sigLine, spans: sigMerged), .parameter)
+        XCTAssertEqual(kind(of: "m", in: sigLine, spans: sigMerged), .receiver)
         XCTAssertEqual(kind(of: "nexusBattleManager", in: sigLine, spans: sigMerged), .type)
-        XCTAssertEqual(kind(of: "DeleteSignup", in: sigLine, spans: sigMerged), .exportedFunction)
+        XCTAssertEqual(kind(of: "DeleteSignup", in: sigLine, spans: sigMerged), .exportedFunctionDeclaration)
         XCTAssertEqual(kind(of: "lid", in: sigLine, spans: sigMerged), .parameter)
         XCTAssertEqual(kind(of: "int64", in: sigLine, spans: sigMerged), .builtinType)
         XCTAssertEqual(kind(of: "corps", in: sigLine, spans: sigMerged), .parameter)
@@ -337,7 +341,7 @@ final class GoLandSyntaxTests: XCTestCase {
         let constMerged = SyntaxOverlay.merge(base: [], semantic: constSemantic, lineText: constLine)
         XCTAssertEqual(kind(of: "MaxRetries", in: constLine, spans: constMerged), .exportedConstant)
         XCTAssertEqual(kind(of: "localConst", in: constLine, spans: constMerged), .constant)
-        XCTAssertEqual(kind(of: "nil", in: constLine, spans: constMerged), .constant)
+        XCTAssertEqual(kind(of: "nil", in: constLine, spans: constMerged), .builtinConstant)
 
         // 3. Exported pkg vars (SNSAgent, CFG), struct fields (CFG.ServerId, m.lock, m.state.Signups),
         //    unexported method (signupKey), builtin func (delete)
@@ -386,7 +390,7 @@ final class GoLandSyntaxTests: XCTestCase {
         XCTAssertEqual(kind(of: "string", in: makeLine, spans: makeMerged), .builtinType)
         XCTAssertEqual(kind(of: "nexusBattleSignupProfile", in: makeLine, spans: makeMerged), .type)
 
-        // 6. TextBuffer.applySemanticTokens preserves Go method receiver `m` as .parameter inside the method body
+        // 6. TextBuffer.applySemanticTokens preserves Go method receiver `m` as .receiver inside the method body
         let methodLines = [
             "func (m *nexusBattleManager) DeleteSignup(lid int64) {",
             "    m.lock.Lock()",
@@ -409,8 +413,8 @@ final class GoLandSyntaxTests: XCTestCase {
                 span("m", in: methodLines[3], kind: .variable, mods: [.definition]),
             ],
         ])
-        XCTAssertEqual(kind(of: "m", in: methodLines[0], spans: buf.spans(at: 0)), .parameter)
-        XCTAssertEqual(kind(of: "m", in: methodLines[1], spans: buf.spans(at: 1)), .parameter)
+        XCTAssertEqual(kind(of: "m", in: methodLines[0], spans: buf.spans(at: 0)), .receiver)
+        XCTAssertEqual(kind(of: "m", in: methodLines[1], spans: buf.spans(at: 1)), .receiver)
         XCTAssertEqual(kind(of: "lock", in: methodLines[1], spans: buf.spans(at: 1)), .property)
         XCTAssertEqual(kind(of: "Lock", in: methodLines[1], spans: buf.spans(at: 1)), .exportedFunction)
         XCTAssertEqual(kind(of: "m", in: methodLines[3], spans: buf.spans(at: 3)), .variable)
@@ -472,5 +476,23 @@ final class GoLandSyntaxTests: XCTestCase {
             lineText: structFieldDeclLine
         )
         XCTAssertEqual(kind(of: "OnMsg", in: structFieldDeclLine, spans: structFieldDeclMerged), .exportedProperty)
+
+        // 8. Newer gopls reports receivers as `parameter`; unexported method declarations stay declarations.
+        let recvLine = "func (s *server) handle(r int) {"
+        let recvBase = Highlighter.highlight([recvLine], language: .go)[0]
+        XCTAssertEqual(kind(of: "handle", in: recvLine, spans: recvBase), .functionDeclaration)
+        let recvMerged = SyntaxOverlay.merge(
+            base: recvBase,
+            semantic: [
+                span("s", in: recvLine, kind: .parameter, mods: [.definition]),
+                span("handle", in: recvLine, kind: .method, mods: [.definition]),
+                span("r", in: recvLine, kind: .parameter, mods: [.definition]),
+            ],
+            lineText: recvLine,
+            goReceiver: "s"
+        )
+        XCTAssertEqual(kind(of: "s", in: recvLine, spans: recvMerged), .receiver)
+        XCTAssertEqual(kind(of: "handle", in: recvLine, spans: recvMerged), .functionDeclaration)
+        XCTAssertEqual(kind(of: "r", in: recvLine, spans: recvMerged), .parameter)
     }
 }

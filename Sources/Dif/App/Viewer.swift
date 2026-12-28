@@ -419,6 +419,13 @@ final class ViewerModel: CodeCanvasDelegate {
     @ObservationIgnored var pendingLSPSyncOp: PendingLSPSyncOp?
     @ObservationIgnored var lspTask: Task<Void, Never>?
     @ObservationIgnored var lspDebounceTimer: Timer?
+    /// GoLand-style implementation gutter markers (see `scheduleImplementationMarkersRefresh`).
+    @ObservationIgnored var implementationMarkerTask: Task<Void, Never>?
+    /// `GoImplementationCandidate.signature` -> number of `textDocument/implementation` results, for `implementationMarkerFile`.
+    @ObservationIgnored var implementationMarkerCache: [String: Int] = [:]
+    @ObservationIgnored var implementationMarkerFile: URL?
+    /// Set on open/save: the next refresh re-asks every declaration (cached answers stay on screen meanwhile).
+    @ObservationIgnored var implementationMarkerCacheStale = false
     @ObservationIgnored nonisolated(unsafe) var lspStatusTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var lspPrewarmTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) var lspRetryTask: Task<Void, Never>?

@@ -19,6 +19,8 @@ struct TreeRow: Identifiable, Equatable {
     var symlink: SymlinkInfo? = nil
     /// True when this row lives inside a lazily expanded symlinked directory.
     var isInsideSymlink = false
+    /// Matched by `.gitignore` (a directory: everything in it is), drawn in GoLand's ignored-file colour.
+    var isIgnored = false
 
     static func fileID(_ path: String) -> String { "f:" + path }
     static func directoryID(_ path: String) -> String { "d:" + path }
@@ -41,6 +43,8 @@ final class FileTreeIndex: @unchecked Sendable {
         fileprivate(set) var hasNonHiddenFiles = false
         fileprivate(set) var hasNonHiddenContent = false
         fileprivate(set) var symlink: SymlinkInfo? = nil
+        /// Every file below is ignored (and there is at least one), as GoLand marks a folder like `build/`.
+        fileprivate(set) var isIgnored = false
         fileprivate var isSorted = false
 
         fileprivate init(name: String, path: String) {
@@ -54,12 +58,15 @@ final class FileTreeIndex: @unchecked Sendable {
     let nonHiddenPaths: [String]
     /// Symbolic link metadata keyed by repo-relative path.
     let symlinks: [String: SymlinkInfo]
+    /// Paths `.gitignore` matches (listed because the tree shows ignored files too).
+    let ignored: Set<String>
     let root = Directory(name: "", path: "")
     private var byPath: [String: Directory] = [:]
 
-    init(paths: [String], symlinks: [String: SymlinkInfo] = [:]) {
+    init(paths: [String], symlinks: [String: SymlinkInfo] = [:], ignored: Set<String> = []) {
         self.paths = paths
         self.symlinks = symlinks
+        self.ignored = ignored
         self.nonHiddenPaths = paths.filter { !FileTree.isHiddenPath($0) }
         byPath[""] = root
         // `git ls-files` lists a directory's files together, so remembering the last directory skips most lookups.
@@ -82,6 +89,31 @@ final class FileTreeIndex: @unchecked Sendable {
             }
         }
         Self.computeNonHiddenContent(root)
+        if !ignored.isEmpty { Self.computeIgnored(root, paths: paths, ignored: ignored) }
+    }
+
+    /// (all ignored, has any file) for `directory`, marking each directory on the way.
+    @discardableResult
+    private static func computeIgnored(_ directory: Directory, paths: [String], ignored: Set<String>) -> (Bool, Bool) {
+        var allIgnored = true
+        var hasAny = false
+        for file in directory.files {
+            hasAny = true
+            if !ignored.contains(paths[Int(file)]) { allIgnored = false }
+        }
+        if directory.symlink != nil {
+            hasAny = true
+            if !ignored.contains(directory.path) { allIgnored = false }
+        }
+        for child in directory.directories {
+            let (childIgnored, childHasAny) = computeIgnored(child, paths: paths, ignored: ignored)
+            if childHasAny {
+                hasAny = true
+                if !childIgnored { allIgnored = false }
+            }
+        }
+        directory.isIgnored = allIgnored && hasAny && !directory.path.isEmpty
+        return (allIgnored, hasAny)
     }
 
     @discardableResult
@@ -197,7 +229,8 @@ enum FileTree {
             let isSymlinkDir = symlinkInfo?.isDirectory == true
             rows.append(TreeRow(id: TreeRow.directoryID(node.path), path: node.path, name: label, depth: depth, isDirectory: true,
                                 isExpanded: open, change: isSymlinkDir ? changes[node.path] : nil,
-                                changedBelow: below[node.path] ?? 0, symlink: isSymlinkDir ? symlinkInfo : nil))
+                                changedBelow: below[node.path] ?? 0, symlink: isSymlinkDir ? symlinkInfo : nil,
+                                isIgnored: node.isIgnored))
             if open {
                 if isSymlinkDir {
                     emitSymlinkChildren(of: node.path, depth: depth + 1, expanded: expanded, changes: changes,
@@ -214,7 +247,8 @@ enum FileTree {
             if !showHidden, isHiddenName(name) { continue }
             let change = changes[path]
             rows.append(TreeRow(id: TreeRow.fileID(path), path: path, name: String(name), depth: depth,
-                                isDirectory: false, change: change, symlink: index.symlinks[path] ?? change?.symlink))
+                                isDirectory: false, change: change, symlink: index.symlinks[path] ?? change?.symlink,
+                                isIgnored: index.ignored.contains(path)))
         }
     }
 
@@ -244,7 +278,7 @@ enum FileTree {
 
     /// The flat list shown while a filter is typed: best fuzzy matches first.
     static func rows(matches: [Fuzzy.Ranked], changes: [FileChange], showHidden: Bool = true,
-                     symlinks: [String: SymlinkInfo] = [:]) -> [TreeRow] {
+                     symlinks: [String: SymlinkInfo] = [:], ignored: Set<String> = []) -> [TreeRow] {
         let byPath = Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         return matches.compactMap { match in
             if !showHidden, isHiddenPath(match.path) { return nil }
@@ -253,7 +287,8 @@ enum FileTree {
             let isDir = symlinkInfo?.isDirectory == true
             return TreeRow(id: isDir ? TreeRow.directoryID(match.path) : TreeRow.fileID(match.path),
                            path: match.path, name: String(FileTreeIndex.name(of: match.path)), depth: 0,
-                           isDirectory: isDir, change: change, positions: match.positions, symlink: symlinkInfo)
+                           isDirectory: isDir, change: change, positions: match.positions, symlink: symlinkInfo,
+                           isIgnored: ignored.contains(match.path))
         }
     }
 

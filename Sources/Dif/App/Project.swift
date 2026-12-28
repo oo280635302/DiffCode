@@ -5,6 +5,20 @@ import Observation
 /// What the middle list column shows: local changes, AI change groups, commit log, or the repository file tree.
 enum ProjectTab: String { case changes, groups, log, files }
 
+/// What keeps a project's history: Git, Subversion (a working copy), or nothing (a plain folder).
+enum ProjectVCS: String, Sendable {
+    case git, svn, none
+
+    /// The tabs a project of this kind has: Subversion has Changes, Log and Files (no AI groups); a plain folder only Files.
+    func allows(_ tab: ProjectTab) -> Bool {
+        switch self {
+        case .git: return true
+        case .svn: return tab != .groups
+        case .none: return tab == .files
+        }
+    }
+}
+
 /// The Changes tab comparing the working tree with another commit or branch instead of HEAD:
 /// everything that changed since then, committed or not, as when reviewing what an agent did.
 /// Or comparing two commits with each other, picked together in the Log or the Git graph.
@@ -106,7 +120,32 @@ final class Project: Identifiable {
     /// When the folder git keeps its work trees in last changed, as of the last look at them (nil: never looked).
     @ObservationIgnored var worktreesStamp: Date??
 
-    var tab: ProjectTab = .changes
+    nonisolated static var notGitRepositoryMessage: String {
+        L("This folder is not a Git repository · run `git init` in its terminal to turn the Git tools on",
+          "这个文件夹不是 Git 仓库 · 在它的终端里执行 `git init` 即可启用 Git 工具")
+    }
+
+    nonisolated static var subversionUnsupportedMessage: String {
+        L("Not available in a Subversion working copy", "SVN 工作副本不支持这个操作")
+    }
+
+    /// Git, a Subversion working copy, or a plain folder (only the Files tab, nothing run). Checked on every refresh,
+    /// so `git init` in a plain folder turns the Git tools on.
+    var vcs: ProjectVCS = .git {
+        didSet {
+            guard vcs != oldValue else { return }
+            if !vcs.allows(tab) { tab = vcs == .none ? .files : .changes }
+        }
+    }
+    var isGitRepository: Bool { vcs == .git }
+    var isSubversion: Bool { vcs == .svn }
+
+    var tab: ProjectTab = .changes {
+        didSet {
+            // Changes, Groups and Log need a repository; AI groups need Git.
+            if !vcs.allows(tab) { tab = vcs == .none ? .files : .changes }
+        }
+    }
     /// Tracks whether the user explicitly chose a tab for this project.
     @ObservationIgnored var hasUserChosenTab = false
 
@@ -1340,29 +1379,55 @@ final class Project: Identifiable {
             do {
                 if self.gitDirectory == nil { self.gitDirectory = await Git.gitDirectory(in: self.url) }
                 guard !Task.isCancelled else { return }
-                let fresh = try await Git.status(in: self.url, gitDirectory: self.gitDirectory)
-                guard !Task.isCancelled else { return }
-                // A merge that stopped for conflicts has its commit message ready; it goes in the box, as in the IDE.
-                if fresh.operation == .merge, self.status.operation != .merge,
-                   self.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   let directory = self.gitDirectory, let prepared = Git.preparedMessage(in: directory) {
-                    self.commitMessage = prepared
-                    self.prefilledMessage = prepared
-                } else if fresh.operation != .merge, let prefilled = self.prefilledMessage {
-                    if self.commitMessage == prefilled { self.commitMessage = "" }
-                    self.prefilledMessage = nil
-                }
-                if fresh != self.status { self.status = fresh }
-                if fresh.conflictCount == 0 {
-                    self.dismissedConflictSignature = nil
-                }
-                // Ticks of files that are no longer changed mean nothing, and must not come back if the file changes again.
-                let paths = Set(fresh.changes.map(\.path))
-                if self.commitOverrides.keys.contains(where: { !paths.contains($0) }) {
-                    self.commitOverrides = self.commitOverrides.filter { paths.contains($0.key) }
-                }
-                if self.excludedLines.keys.contains(where: { !paths.contains($0) }) {
-                    self.excludedLines = self.excludedLines.filter { paths.contains($0.key) }
+                if self.gitDirectory == nil, SVN.isWorkingCopyRoot(self.url) {
+                    // A Subversion working copy: the same Changes list, diff, commit and log, through svn.
+                    if self.vcs != .svn { self.vcs = .svn }
+                    let fresh = try await SVN.status(in: self.url)
+                    guard !Task.isCancelled else { return }
+                    if fresh != self.status { self.status = fresh }
+                    let paths = Set(fresh.changes.map(\.path))
+                    if self.commitOverrides.keys.contains(where: { !paths.contains($0) }) {
+                        self.commitOverrides = self.commitOverrides.filter { paths.contains($0.key) }
+                    }
+                    if !self.excludedLines.isEmpty { self.excludedLines = [:] }
+                    if self.amend { self.amend = false }
+                } else if self.gitDirectory == nil {
+                    // A plain folder: files, editor, terminal and agents, with no Git to ask.
+                    if self.vcs != .none { self.vcs = .none }
+                    if self.status != RepoStatus() { self.status = RepoStatus() }
+                    if !self.commitOverrides.isEmpty { self.commitOverrides = [:] }
+                    if !self.excludedLines.isEmpty { self.excludedLines = [:] }
+                } else {
+                    if !self.isGitRepository {
+                        // `git init` in a plain folder: from now on it is a repository, watched like one.
+                        self.vcs = .git
+                        self.stopWatching()
+                        self.startWatching()
+                    }
+                    let fresh = try await Git.status(in: self.url, gitDirectory: self.gitDirectory)
+                    guard !Task.isCancelled else { return }
+                    // A merge that stopped for conflicts has its commit message ready; it goes in the box, as in the IDE.
+                    if fresh.operation == .merge, self.status.operation != .merge,
+                       self.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let directory = self.gitDirectory, let prepared = Git.preparedMessage(in: directory) {
+                        self.commitMessage = prepared
+                        self.prefilledMessage = prepared
+                    } else if fresh.operation != .merge, let prefilled = self.prefilledMessage {
+                        if self.commitMessage == prefilled { self.commitMessage = "" }
+                        self.prefilledMessage = nil
+                    }
+                    if fresh != self.status { self.status = fresh }
+                    if fresh.conflictCount == 0 {
+                        self.dismissedConflictSignature = nil
+                    }
+                    // Ticks of files that are no longer changed mean nothing, and must not come back if the file changes again.
+                    let paths = Set(fresh.changes.map(\.path))
+                    if self.commitOverrides.keys.contains(where: { !paths.contains($0) }) {
+                        self.commitOverrides = self.commitOverrides.filter { paths.contains($0.key) }
+                    }
+                    if self.excludedLines.keys.contains(where: { !paths.contains($0) }) {
+                        self.excludedLines = self.excludedLines.filter { paths.contains($0.key) }
+                    }
                 }
                 self.errorMessage = nil
             } catch {
@@ -1412,7 +1477,9 @@ final class Project: Identifiable {
     // MARK: Requests
 
     func request(for change: FileChange, ignoreWhitespace: Bool) -> DiffRequest {
-        let base = change.kind == .conflicted ? conflictBase.rev : (status.isInitial ? Git.emptyTree : "HEAD")
+        let base = isSubversion
+            ? SVN.baseRevision
+            : (change.kind == .conflicted ? conflictBase.rev : (status.isInitial ? Git.emptyTree : "HEAD"))
         return DiffRequest(root: url, path: change.path, oldPath: change.oldPath, kind: change.kind,
                            source: .worktree(base: base), ignoreWhitespace: ignoreWhitespace)
     }
@@ -1710,6 +1777,8 @@ final class Project: Identifiable {
     }
 
     func loadLogAuthors(force: Bool = false) {
+        // Author filtering is git's (`shortlog`); a working copy's log is not filtered by author.
+        guard isGitRepository else { return }
         let scopeKey = [
             status.headOID ?? "",
             logAllBranches ? "1" : "0",
@@ -1778,9 +1847,10 @@ final class Project: Identifiable {
         }
 
         let repoURL = url
+        let isSVN = isSubversion
 
         func fetchPage(pageLimit: Int, needsPaths: Bool) async -> (commits: [Commit], paths: [String: String]) {
-            if let history {
+            if let history, !isSVN {
                 if let lines = history.lines {
                     async let loadedCommits = Git.lineHistory(history.path, lines: lines, rev: history.rev, in: repoURL,
                                                               skip: skip, limit: pageLimit, query: query, authors: authors)
@@ -1798,6 +1868,10 @@ final class Project: Identifiable {
                                                             query: query, authors: authors, scope: scope)
                     return (result?.commits ?? [], result?.paths ?? [:])
                 }
+            } else if isSVN {
+                // `svn log` asks the server; a failure leaves the list as it is said to be (empty).
+                let loaded = (try? await SVN.log(in: repoURL, skip: skip, limit: pageLimit, query: query)) ?? []
+                return (loaded, [:])
             } else {
                 let loaded = (try? await Git.log(in: repoURL, skip: skip, limit: pageLimit, query: query, authors: authors,
                                                  allBranches: all, ref: ref)) ?? []
@@ -1826,7 +1900,7 @@ final class Project: Identifiable {
                     rawPageCount = page.count
                     missing = desiredSelection.subtracting(Set(page.map(\.hash)))
                 }
-                if !missing.isEmpty {
+                if !missing.isEmpty, !isSVN {
                     var extra = await Git.commits(hashes: Array(missing), in: repoURL)
                     if Task.isCancelled || self.logLoadGeneration != generation || self.activeLogTabID != targetTabID { return }
                     if !authors.isEmpty {
@@ -1910,6 +1984,18 @@ final class Project: Identifiable {
     }
 
     /// Loads the file list of the selected commit or commit range. `completion` runs once the list is in place.
+    /// The files of the selected commits (Subversion: the union of the revisions' files in this working copy).
+    nonisolated static func selectionSummary(_ selected: [Commit], subversion: Bool, in url: URL) async throws -> CommitSelectionSummary {
+        guard subversion else { return try await Git.commitSelectionSummary(selected, in: url) }
+        let files = try await SVN.commitFiles(revisions: selected.map(\.hash), in: url)
+        return CommitSelectionSummary(isNonContiguous: false, files: files, fileSteps: [:], skippedMergeCount: 0)
+    }
+
+    /// A Subversion revision's whole message (the log already has it).
+    nonisolated static func svnCommitBody(_ commit: Commit) async -> String {
+        commit.body.isEmpty ? commit.subject : commit.subject + "\n\n" + commit.body
+    }
+
     func loadSelectedCommit(force: Bool = false, completion: @escaping () -> Void) {
         let targetTabID = activeLogTabID
         let selected = selectedCommits
@@ -1963,8 +2049,12 @@ final class Project: Identifiable {
 
         commitTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            async let summaryResult = Git.commitSelectionSummary(selected, in: self.url)
-            async let bodyResult: String = selected.count == 1 ? Git.commitBody(primary.hash, in: self.url) : ""
+            let isSVN = self.isSubversion
+            let repoURL = self.url
+            async let summaryResult = Self.selectionSummary(selected, subversion: isSVN, in: repoURL)
+            async let bodyResult: String = selected.count == 1
+                ? (isSVN ? Self.svnCommitBody(primary) : Git.commitBody(primary.hash, in: repoURL))
+                : ""
             let summary = (try? await summaryResult) ?? CommitSelectionSummary(
                 isNonContiguous: false, files: [], fileSteps: [:], skippedMergeCount: 0
             )
@@ -2263,18 +2353,22 @@ final class Project: Identifiable {
             let repoURL = self.url
             async let listTask = self.files()
             async let symlinksTask = SymlinkSupport.collectSymlinks(in: repoURL)
+            // What `.gitignore` leaves out of this second listing is what the tree draws as ignored.
+            async let unignoredTask = Git.listFiles(in: repoURL, includeIgnored: false)
             let list = await listTask
             var symlinks = await symlinksTask
+            let unignored = await unignoredTask
             guard !Task.isCancelled else { return }
             for change in self.status.changes {
                 if let info = change.symlink {
                     symlinks[change.path] = info
                 }
             }
-            if list != self.treeIndex?.paths || symlinks != self.treeIndex?.symlinks {
+            let ignored = unignored.isEmpty && !list.isEmpty ? Set<String>() : Set(list).subtracting(unignored)
+            if list != self.treeIndex?.paths || symlinks != self.treeIndex?.symlinks || ignored != self.treeIndex?.ignored {
                 let capturedSymlinks = symlinks
                 let index = await Task.detached(priority: .userInitiated) {
-                    FileTreeIndex(paths: list, symlinks: capturedSymlinks)
+                    FileTreeIndex(paths: list, symlinks: capturedSymlinks, ignored: ignored)
                 }.value
                 self.treeIndex = index
                 self.treeVersion += 1
@@ -2314,7 +2408,8 @@ final class Project: Identifiable {
     func treeRows(showHidden: Bool = true) -> [TreeRow] {
         guard let index = treeIndex else { return [] }
         if !treeFilter.trimmingCharacters(in: .whitespaces).isEmpty {
-            return FileTree.rows(matches: treeMatches, changes: changes, showHidden: showHidden, symlinks: index.symlinks)
+            return FileTree.rows(matches: treeMatches, changes: changes, showHidden: showHidden, symlinks: index.symlinks,
+                                 ignored: index.ignored)
         }
         return FileTree.rows(index: index, expanded: treeExpanded, changes: changes, showHidden: showHidden,
                              symlinkChildren: symlinkChildren)

@@ -122,7 +122,9 @@ extension AppStore {
             guard self.viewer.saveEdits() else { return }
             self.moveSelection(awayFrom: targets.filter { $0.kind != .added }, in: project)
             self.perform(in: project, failure: L("Rollback failed", "回滚失败")) {
-                let (record, failure) = try await WorkingTree.rollback(targets, in: project.url)
+                let (record, failure) = project.isSubversion
+                    ? try await WorkingTree.rollbackSubversion(targets, in: project.url)
+                    : try await WorkingTree.rollback(targets, in: project.url)
                 let summary = targets.count == 1
                     ? L("Rolled back \(targets[0].name)", "已回滚 \(targets[0].name)")
                     : L("Rolled back \(targets.count) files", "已回滚 \(targets.count) 个文件")
@@ -207,7 +209,9 @@ extension AppStore {
             guard self.viewer.saveEdits() else { return }
             self.moveSelection(awayFrom: targets, in: project)
             self.perform(in: project, failure: L("Could not delete", "删除失败")) {
-                let (record, failed) = try await WorkingTree.trash(targets, in: project.url)
+                let (record, failed) = project.isSubversion
+                    ? try await WorkingTree.trashSubversion(targets, in: project.url)
+                    : try await WorkingTree.trash(targets, in: project.url)
                 if record.entries.isEmpty, let first = failed.first {
                     throw WorkingTree.Failure(message: L("“\(first)” could not be moved to the Trash.", "“\(first)”无法移到废纸篓。"))
                 }

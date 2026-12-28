@@ -82,6 +82,10 @@ enum Palette {
     static let movedBg = NSColor.dyn(0x7C4DFF, 0x9B72FF, lightAlpha: 0.13, darkAlpha: 0.20)
     static let movedBorder = NSColor.dyn(0x6D4AFF, 0xA882FF, lightAlpha: 0.55, darkAlpha: 0.65)
     static let movedAccent = NSColor.dyn(0x6338F0, 0xB392FF)
+    /// GoLand's FILESTATUS_IDEA_FILESTATUS_IGNORED: Default (light) 727238, Darcula 848504.
+    static let ignored = NSColor.dyn(0x727238, 0x848504)
+    /// GoLand's new-UI symlink overlay (`expui/nodes/symlink`): 6C707E light, CED0D6 dark.
+    static let symlinkArrow = NSColor.dyn(0x6C707E, 0xCED0D6)
     static let foldBg = NSColor.dyn(0xF2F4F8, 0x262930)
     static let foldHoverBg = NSColor.dyn(0xE6EBF5, 0x303540)
     static let foldText = NSColor.dyn(0x5E6677, 0x9AA2B2)
@@ -101,12 +105,13 @@ enum Palette {
 
     static func status(_ kind: FileChange.Kind?) -> NSColor {
         switch kind {
-        case .modified: return NSColor.dyn(0x1F5FD0, 0x6CA6F5)
-        case .added: return added
-        case .deleted: return NSColor.dyn(0x7A7E87, 0x8C9199)
-        case .renamed: return NSColor.dyn(0x17858A, 0x4EC9B0)
-        case .untracked: return NSColor.dyn(0xB3402E, 0xE0766B)
-        case .conflicted: return NSColor.dyn(0xD12F2F, 0xF26C6C)
+        // Dark values are GoLand Darcula's FILESTATUS_* colours.
+        case .modified: return NSColor.dyn(0x1F5FD0, 0x6897BB)
+        case .added: return NSColor.dyn(0x1E8A34, 0x629755)
+        case .deleted: return NSColor.dyn(0x7A7E87, 0x6C6C6C)
+        case .renamed: return NSColor.dyn(0x17858A, 0x3A8484)
+        case .untracked: return NSColor.dyn(0xB3402E, 0xD1675A)
+        case .conflicted: return NSColor.dyn(0xD12F2F, 0xD5756C)
         case nil: return textPrimary
         }
     }
@@ -134,6 +139,8 @@ extension Color {
     static let difMovedBg = Color(Palette.movedBg)
     static let difMovedBorder = Color(Palette.movedBorder)
     static let difMovedAccent = Color(Palette.movedAccent)
+    static let difIgnored = Color(Palette.ignored)
+    static let difSymlinkArrow = Color(Palette.symlinkArrow)
     static let difFoldBg = Color(Palette.foldBg)
     static let difFoldHoverBg = Color(Palette.foldHoverBg)
     static let difFoldText = Color(Palette.foldText)
@@ -170,9 +177,9 @@ struct CanvasTheme {
     let text: CGColor
     let gutterText: CGColor
     let gutterTextStrong: CGColor
-    /// Default token styles indexed by `TokenKind.rawValue` (0...25).
+    /// Default token styles indexed by `TokenKind.rawValue` (0...29).
     let syntax: [TokenStyle]
-    /// GoLand-inspired palette for Go files, indexed by `TokenKind.rawValue` (0...25).
+    /// GoLand palette for Go files, indexed by `TokenKind.rawValue` (0...29).
     let goSyntax: [TokenStyle]
     // Side-by-side follows the IntelliJ convention: blue = modified, green = inserted, grey = deleted.
     let modified: CGColor, modifiedWord: CGColor, modifiedMark: CGColor, modifiedBorder: CGColor
@@ -210,62 +217,74 @@ struct CanvasTheme {
         return idx < table.count ? table[idx] : TokenStyle(text)
     }
 
+    // Dark palettes copy GoLand's bundled "Darcula" editor scheme (DefaultColorSchemesManager.xml + go-plugin
+    // colorscheme/GoDarcula.xml), resolving keys the scheme leaves unset through their IntelliJ fallback chain
+    // (most end at DEFAULT_IDENTIFIER = A9B7C6).
     private static let darkSyntaxPalette: [TokenStyle] = [
-        TokenStyle(c(0xBCBEC4)),                   // 0: plain
-        TokenStyle(c(0xCF8E6D)),                   // 1: keyword (JetBrains New UI Dark)
-        TokenStyle(c(0x6AAB73)),                   // 2: string
-        TokenStyle(c(0x7A7E85), italic: true),     // 3: comment
-        TokenStyle(c(0x2AACB8)),                   // 4: number
-        TokenStyle(c(0xB3AE60)),                   // 5: annotation
-        TokenStyle(c(0x56A8F5)),                   // 6: function
-        TokenStyle(c(0xC77DBB), italic: true),     // 7: constant
-        TokenStyle(c(0xD5B778)),                   // 8: tag
-        TokenStyle(c(0xBABABA)),                   // 9: attribute
-        TokenStyle(c(0x6FAFBD)),                   // 10: type
-        TokenStyle(c(0x6FAFBD), italic: true),     // 11: interface
-        TokenStyle(c(0x56A8F5)),                   // 12: method
-        TokenStyle(c(0x8888C6)),                   // 13: builtin
-        TokenStyle(c(0xAFBF7E)),                   // 14: namespace
-        TokenStyle(c(0xC77DBB)),                   // 15: property
-        TokenStyle(c(0xBCBEC4)),                   // 16: parameter
-        TokenStyle(c(0xBCBEC4)),                   // 17: variable
-        TokenStyle(c(0x16BAAC)),                   // 18: typeParameter
-        TokenStyle(c(0xBCBEC4)),                   // 19: operator
-        TokenStyle(c(0x56A8F5)),                   // 20: exportedFunction
-        TokenStyle(c(0xC77DBB), italic: true),     // 21: exportedConstant
-        TokenStyle(c(0xBCBEC4)),                   // 22: exportedVariable
-        TokenStyle(c(0x8888C6)),                   // 23: builtinType
-        TokenStyle(c(0x6FAFBD)),                   // 24: exportedType
-        TokenStyle(c(0xC77DBB)),                   // 25: exportedProperty
+        TokenStyle(c(0xA9B7C6)),                   // 0: plain (TEXT)
+        TokenStyle(c(0xCC7832)),                   // 1: keyword (DEFAULT_KEYWORD)
+        TokenStyle(c(0x6A8759)),                   // 2: string (DEFAULT_STRING)
+        TokenStyle(c(0x808080)),                   // 3: comment (DEFAULT_LINE_COMMENT)
+        TokenStyle(c(0x6897BB)),                   // 4: number (DEFAULT_NUMBER)
+        TokenStyle(c(0xBBB529)),                   // 5: annotation (DEFAULT_METADATA)
+        TokenStyle(c(0xFFC66D)),                   // 6: function (DEFAULT_FUNCTION_DECLARATION)
+        TokenStyle(c(0x9876AA), italic: true),     // 7: constant (DEFAULT_CONSTANT)
+        TokenStyle(c(0xE8BF6A)),                   // 8: tag (XML_TAG)
+        TokenStyle(c(0xBABABA)),                   // 9: attribute (XML_ATTRIBUTE_NAME)
+        TokenStyle(c(0x769AA5)),                   // 10: type (DEFAULT_CLASS_REFERENCE)
+        TokenStyle(c(0x769AA5)),                   // 11: interface (DEFAULT_CLASS_REFERENCE)
+        TokenStyle(c(0xFFC66D)),                   // 12: method (DEFAULT_INSTANCE_METHOD)
+        TokenStyle(c(0x8888C6)),                   // 13: builtin (Darcula predefined builtin)
+        TokenStyle(c(0xA9B7C6)),                   // 14: namespace (DEFAULT_IDENTIFIER)
+        TokenStyle(c(0x9876AA)),                   // 15: property (DEFAULT_INSTANCE_FIELD)
+        TokenStyle(c(0xA9B7C6)),                   // 16: parameter (DEFAULT_PARAMETER)
+        TokenStyle(c(0xA9B7C6)),                   // 17: variable (DEFAULT_LOCAL_VARIABLE)
+        TokenStyle(c(0x507874)),                   // 18: typeParameter (TYPE_PARAMETER_NAME_ATTRIBUTES)
+        TokenStyle(c(0xA9B7C6)),                   // 19: operator (DEFAULT_OPERATION_SIGN)
+        TokenStyle(c(0xFFC66D)),                   // 20: exportedFunction
+        TokenStyle(c(0x9876AA), italic: true),     // 21: exportedConstant (DEFAULT_STATIC_FIELD)
+        TokenStyle(c(0xA9B7C6)),                   // 22: exportedVariable (DEFAULT_GLOBAL_VARIABLE)
+        TokenStyle(c(0xCC7832)),                   // 23: builtinType
+        TokenStyle(c(0x769AA5)),                   // 24: exportedType
+        TokenStyle(c(0x9876AA)),                   // 25: exportedProperty
+        TokenStyle(c(0xFFC66D)),                   // 26: functionDeclaration
+        TokenStyle(c(0xFFC66D)),                   // 27: exportedFunctionDeclaration
+        TokenStyle(c(0x9876AA), italic: true),     // 28: builtinConstant
+        TokenStyle(c(0xA9B7C6)),                   // 29: receiver
     ]
 
+    /// GoLand "Darcula" for Go: GoDarcula.xml overrides on top of the Darcula base.
     private static let darkGoLandPalette: [TokenStyle] = [
-        TokenStyle(c(0xBCBEC4)),                   // 0: plain
-        TokenStyle(c(0xB8525E), italic: true),     // 1: keyword (coral/crimson red italic: func, go, defer, for, range, if, return, map)
-        TokenStyle(c(0x6AAB73)),                   // 2: string
-        TokenStyle(c(0x7A7E85), italic: true),     // 3: comment
-        TokenStyle(c(0xD9A589)),                   // 4: number (warm amber/peach)
-        TokenStyle(c(0xB3AE60)),                   // 5: annotation / struct tag
-        TokenStyle(c(0x4E8EC6), italic: true),     // 6: function (unexported func: soft blue italic)
-        TokenStyle(c(0xC8569C), italic: true),     // 7: constant (unexported const & nil/true/false/iota: orchid purple italic)
-        TokenStyle(c(0xD5B778)),                   // 8: tag
+        TokenStyle(c(0xA9B7C6)),                   // 0: plain (GO_IDENTIFIER)
+        TokenStyle(c(0xCC7832)),                   // 1: keyword (GO_KEYWORD)
+        TokenStyle(c(0x6A8759)),                   // 2: string (GO_STRING)
+        TokenStyle(c(0x808080)),                   // 3: comment (GO_LINE_COMMENT)
+        TokenStyle(c(0x6897BB)),                   // 4: number (GO_NUMBER)
+        TokenStyle(c(0xBBB529)),                   // 5: annotation (DEFAULT_METADATA)
+        TokenStyle(c(0xB09D79)),                   // 6: function (GO_LOCAL_FUNCTION_CALL)
+        TokenStyle(c(0x9876AA), italic: true),     // 7: constant (GO_PACKAGE_LOCAL_CONSTANT)
+        TokenStyle(c(0xE8BF6A)),                   // 8: tag
         TokenStyle(c(0xBABABA)),                   // 9: attribute
-        TokenStyle(c(0x9E9978), italic: true),     // 10: type (unexported type/struct: olive-tan italic)
-        TokenStyle(c(0x9E8DD4)),                   // 11: interface (soft lavender)
-        TokenStyle(c(0x4E8EC6), italic: true),     // 12: method (unexported method: soft blue italic)
-        TokenStyle(c(0x84A9E8), italic: true),     // 13: builtin (builtin func: periwinkle/sky blue italic: make, delete, len)
-        TokenStyle(c(0x919758)),                   // 14: namespace (package identifier: olive/sage green)
-        TokenStyle(c(0x8F9196), italic: true),     // 15: property (unexported struct field: muted gray italic)
-        TokenStyle(c(0xB3B2B6), italic: true),     // 16: parameter (function param & method receiver: warm gray italic)
-        TokenStyle(c(0xBCBEC4)),                   // 17: variable (local variable: neutral light gray)
-        TokenStyle(c(0x50B8A8)),                   // 18: typeParameter (generic type param)
-        TokenStyle(c(0xBCBEC4)),                   // 19: operator
-        TokenStyle(c(0x2E8CE6), bold: true),       // 20: exportedFunction (exported func/method decl & call: vivid blue BOLD)
-        TokenStyle(c(0xDCDDD7), bold: true),       // 21: exportedConstant (exported const decl & ref: bright off-white BOLD)
-        TokenStyle(c(0x7C6EE0), bold: true),       // 22: exportedVariable (exported package var: indigo/purple BOLD)
-        TokenStyle(c(0xE01F92), bold: true),       // 23: builtinType (int64, bool, string, error, any: vivid magenta BOLD)
-        TokenStyle(c(0xDFC7B3)),                   // 24: exportedType (exported struct/type: warm sand regular)
-        TokenStyle(c(0xC6C7CC)),                   // 25: exportedProperty (exported struct field: light gray regular)
+        TokenStyle(c(0x6FAFBD)),                   // 10: type (GO_TYPE_REFERENCE)
+        TokenStyle(c(0x6FAFBD)),                   // 11: interface (GO_LOCAL_INTERFACE_REFERENCE)
+        TokenStyle(c(0xB09D79)),                   // 12: method (unexported method call)
+        TokenStyle(c(0xCC7832)),                   // 13: builtin (GO_BUILTIN_FUNCTION_CALL: len, make, append)
+        TokenStyle(c(0xAFBF7E)),                   // 14: namespace (GO_PACKAGE)
+        TokenStyle(c(0xA9B7C6)),                   // 15: property (GO_STRUCT_LOCAL_MEMBER)
+        TokenStyle(c(0xA9B7C6)),                   // 16: parameter (GO_FUNCTION_PARAMETER)
+        TokenStyle(c(0xA9B7C6)),                   // 17: variable (GO_LOCAL_VARIABLE)
+        TokenStyle(c(0x6FAFBD)),                   // 18: typeParameter (GO_TYPE_REFERENCE)
+        TokenStyle(c(0xA9B7C6)),                   // 19: operator (GO_OPERATOR)
+        TokenStyle(c(0xB09D79)),                   // 20: exportedFunction (GO_EXPORTED_FUNCTION_CALL)
+        TokenStyle(c(0x9876AA), italic: true),     // 21: exportedConstant (GO_PACKAGE_EXPORTED_CONSTANT)
+        TokenStyle(c(0xA9B7C6)),                   // 22: exportedVariable (GO_PACKAGE_EXPORTED_VARIABLE)
+        TokenStyle(c(0xCC7832)),                   // 23: builtinType (GO_BUILTIN_TYPE_REFERENCE: int64, string, error)
+        TokenStyle(c(0x6FAFBD)),                   // 24: exportedType (GO_EXPORTED_STRUCT_REFERENCE)
+        TokenStyle(c(0xA9B7C6)),                   // 25: exportedProperty (GO_STRUCT_EXPORTED_MEMBER)
+        TokenStyle(c(0xFFC66D)),                   // 26: functionDeclaration (GO_LOCAL_FUNCTION)
+        TokenStyle(c(0xFFC66D)),                   // 27: exportedFunctionDeclaration (GO_EXPORTED_FUNCTION)
+        TokenStyle(c(0xCC7832)),                   // 28: builtinConstant (GO_BUILTIN_CONSTANT: nil, true, false, iota)
+        TokenStyle(c(0x4EADE5)),                   // 29: receiver (GO_METHOD_RECEIVER)
     ]
 
     private static let lightSyntaxPalette: [TokenStyle] = [
@@ -295,6 +314,10 @@ struct CanvasTheme {
         TokenStyle(c(0x0033B3)),                   // 23: builtinType
         TokenStyle(c(0x007E8A)),                   // 24: exportedType
         TokenStyle(c(0x871094)),                   // 25: exportedProperty
+        TokenStyle(c(0x00627A)),                   // 26: functionDeclaration (same as function)
+        TokenStyle(c(0x00627A)),                   // 27: exportedFunctionDeclaration (same as exportedFunction)
+        TokenStyle(c(0x871094), italic: true),     // 28: builtinConstant (same as constant)
+        TokenStyle(c(0x080808)),                   // 29: receiver (same as parameter)
     ]
 
     private static let lightGoLandPalette: [TokenStyle] = [
@@ -324,6 +347,10 @@ struct CanvasTheme {
         TokenStyle(c(0xB81474), bold: true),       // 23: builtinType (int64, bool, string, error, any: vivid magenta BOLD)
         TokenStyle(c(0x8A5A2B)),                   // 24: exportedType (exported struct/type: warm bronze)
         TokenStyle(c(0x2C3038)),                   // 25: exportedProperty (exported struct field: dark neutral gray)
+        TokenStyle(c(0x246A9E), italic: true),     // 26: functionDeclaration (same as function)
+        TokenStyle(c(0x0A5EB8), bold: true),       // 27: exportedFunctionDeclaration (same as exportedFunction)
+        TokenStyle(c(0x9B2378), italic: true),     // 28: builtinConstant (same as constant)
+        TokenStyle(c(0x4A4D57), italic: true),     // 29: receiver (same as parameter)
     ]
 
     private static let darkRenamePalette: [RenameHighlightStyle] = [
@@ -344,32 +371,35 @@ struct CanvasTheme {
         RenameHighlightStyle(fill: c(0x059669, 0.13), border: c(0x059669, 0.60), accent: c(0x059669)),
     ]
 
+    /// GoLand "Darcula". Diff colours follow IntelliJ's diff viewer: inserted / deleted lines use DIFF_INSERTED /
+    /// DIFF_DELETED as is; a modified line with word-level fragments is DIFF_MODIFIED mixed 40/60 with the editor
+    /// background (TextDiffTypeFactory.MIDDLE_COLOR_FACTOR = 0.6) and its changed words get the full colour.
     static let dark = CanvasTheme(
         isDark: true,
-        background: c(0x1E1F22),
-        text: c(0xBCBEC4),
-        gutterText: c(0x4E525A),
-        gutterTextStrong: c(0xA1A5AD),
+        background: c(0x2B2B2B),
+        text: c(0xA9B7C6),
+        gutterText: c(0x606366),
+        gutterTextStrong: c(0xA4A3A3),
         syntax: darkSyntaxPalette,
         goSyntax: darkGoLandPalette,
-        modified: c(0x3574F0, 0.20), modifiedWord: c(0x3574F0, 0.40), modifiedMark: c(0x5C92F7), modifiedBorder: c(0x5C92F7, 0.55),
-        added: c(0x3FA65A, 0.20), addedWord: c(0x3FA65A, 0.42), addedMark: c(0x57B46F), addedBorder: c(0x57B46F, 0.55),
-        deleted: c(0x868A93, 0.20), deletedWord: c(0x868A93, 0.40), deletedMark: c(0x8E929B), deletedBorder: c(0x8E929B, 0.52),
+        modified: c(0x385570, 0.40), modifiedWord: c(0x385570), modifiedMark: c(0x43698D), modifiedBorder: c(0x43698D, 0.85),
+        added: c(0x294436), addedWord: c(0x294436), addedMark: c(0x447152), addedBorder: c(0x447152, 0.85),
+        deleted: c(0x484A4A), deletedWord: c(0x484A4A), deletedMark: c(0x656E76), deletedBorder: c(0x656E76, 0.85),
         removedLine: c(0xE5534B, 0.17), removedWord: c(0xE5534B, 0.38), removedBorder: c(0xE5534B, 0.55),
         moved: c(0x9B72FF, 0.19), movedWord: c(0x9B72FF, 0.42), movedMark: c(0xB392FF), movedBorder: c(0xA882FF, 0.65), movedAccent: c(0xB392FF),
-        conflict: c(0xE5534B, 0.22), conflictWord: c(0xE5534B, 0.44), conflictMark: c(0xF26C6C), conflictBorder: c(0xF26C6C, 0.72),
+        conflict: c(0x45302B), conflictWord: c(0x8F5247, 0.55), conflictMark: c(0x8F5247), conflictBorder: c(0x8F5247, 0.85),
         resolvedChunk: c(0x868A93, 0.08), resolvedBorder: c(0x868A93, 0.32),
         renamePalette: darkRenamePalette,
-        foldBg: c(0x262930), foldHoverBg: c(0x303540), foldBorder: c(0x3E434D), foldText: c(0x9AA2B2),
-        selection: c(0x2F65CA, 0.55),
-        searchMatch: c(0xE8B339, 0.35),
+        foldBg: c(0x3A3A3A), foldHoverBg: c(0x444546), foldBorder: c(0x43474A), foldText: c(0x8C8C8C),
+        selection: c(0x214283),
+        searchMatch: c(0x32593D),
         searchCurrent: c(0xF5A623, 0.85),
-        focusLine: c(0xFFFFFF, 0.06),
-        separator: c(0x393B40),
+        focusLine: c(0xFFFFFF, 0.035),
+        separator: c(0x4D4D4D),
         rulerThumb: c(0xFFFFFF, 0.12),
         accent: c(0x548AF7),
-        stickyBg: c(0x181B22, 0.95),
-        stickyHoverBg: c(0x252933, 0.97),
+        stickyBg: c(0x313335, 0.97),
+        stickyHoverBg: c(0x3A3D3F, 0.97),
         stickyBorder: c(0xFFFFFF, 0.18),
         stickyShadow: c(0x000000, 0.42)
     )
@@ -1479,10 +1509,18 @@ struct CodeFont: Equatable {
         italicFont = italic
         boldItalicFont = boldItalic
         font = regular as NSFont
-        lineHeight = (size * 1.5).rounded()
         let ascent = CTFontGetAscent(regular), descent = CTFontGetDescent(regular)
+        lineHeight = Self.lineHeight(ascent: ascent, descent: descent, leading: CTFontGetLeading(regular))
         baseline = ((lineHeight - (ascent + descent)) / 2 + ascent).rounded()
         charWidth = ("0" as NSString).size(withAttributes: [.font: regular as NSFont]).width
+    }
+
+    /// GoLand's default editor line spacing: 1.2 times the font's natural line height (ascent + descent + leading).
+    static let lineSpacing: CGFloat = 1.2
+
+    static func lineHeight(ascent: CGFloat, descent: CGFloat, leading: CGFloat) -> CGFloat {
+        let natural = ascent + descent + max(0, leading)
+        return max((ascent + descent).rounded(.up), (natural * lineSpacing).rounded())
     }
 
     func ctFont(bold: Bool, italic: Bool) -> CTFont {

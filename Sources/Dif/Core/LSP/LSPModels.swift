@@ -373,6 +373,11 @@ enum LSPSemanticTokenKind: UInt8, CaseIterable, Sendable, Equatable, Hashable {
     case builtinType
     case exportedType
     case exportedProperty
+    // Refinement-only categories (never produced by `map`, kept so raw values stay 1:1 with `TokenKind`).
+    case functionDeclaration
+    case exportedFunctionDeclaration
+    case builtinConstant
+    case receiver
 
     /// Maps an LSP semantic token type and modifier list (from the server's negotiated legend)
     /// into DiffCode's semantic token categories.

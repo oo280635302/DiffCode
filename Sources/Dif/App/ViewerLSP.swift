@@ -408,6 +408,7 @@ extension ViewerModel {
         guard AppEnvironment.hasLSP, isCurrentDocumentLSPEnabled, let request, let doc = document else {
             closeLSPDocument()
             cancelLSPPrewarmAndClearStatus()
+            clearImplementationMarkers()
             return
         }
 
@@ -420,6 +421,7 @@ extension ViewerModel {
 
         guard isCurrentDocumentLSPSyncEnabled else {
             closeLSPDocument()
+            clearImplementationMarkers()
             if prewarm {
                 prewarmLSP(for: request, language: doc.language)
             }
@@ -462,6 +464,7 @@ extension ViewerModel {
             doc: doc
         ))
         scheduleSemanticTokensRefresh(for: fileURL, doc: doc, generation: gen)
+        scheduleImplementationMarkersRefresh(fileURL: fileURL, doc: doc, repoRoot: repoRoot, invalidate: true)
     }
 
     /// Re-verifies LSP canvas flag & active document sync on same-file early returns in `ViewerModel.open`.
@@ -602,6 +605,8 @@ extension ViewerModel {
         lspDebounceTimer = nil
         lspTask?.cancel()
         lspTask = nil
+        implementationMarkerTask?.cancel()
+        implementationMarkerTask = nil
         lspGeneration &+= 1
         pendingLSPSyncOp = nil
         if let active = lspDocument {
@@ -718,6 +723,7 @@ extension ViewerModel {
             doc: doc
         ))
         scheduleSemanticTokensRefresh(for: updated.fileURL, doc: doc, generation: gen)
+        scheduleImplementationMarkersRefresh(fileURL: updated.fileURL, doc: doc, repoRoot: updated.repoRoot, invalidate: true)
     }
 
     private func pushLSPChangeAndRefreshTokens() {
@@ -739,5 +745,113 @@ extension ViewerModel {
             doc: doc
         ))
         scheduleSemanticTokensRefresh(for: active.fileURL, doc: doc, generation: gen)
+        scheduleImplementationMarkersRefresh(fileURL: active.fileURL, doc: doc, repoRoot: active.repoRoot, invalidate: false)
+    }
+
+    // MARK: - Implementation gutter markers (GoLand I↑ / I↓)
+
+    /// Debounce before asking gopls, so a typing burst or a quick file switch costs nothing.
+    static let implementationMarkerDelay: Duration = .milliseconds(400)
+    /// `textDocument/implementation` requests in flight at once.
+    static let implementationMarkerConcurrency = 4
+
+    func clearImplementationMarkers() {
+        implementationMarkerTask?.cancel()
+        implementationMarkerTask = nil
+        container?.canvas.implementationMarkers = [:]
+        container?.canvas.reservesImplementationMarkerColumn = false
+    }
+
+    /// Finds the Go declarations GoLand marks in the gutter (methods and types that implement an interface,
+    /// interfaces and interface methods that are implemented) and asks gopls about each one. Answers are cached by
+    /// declaration text, so an edit elsewhere re-places the markers at once and only new or edited declarations are
+    /// asked again; `invalidate` (open / save) re-asks all of them while the cached markers stay visible.
+    func scheduleImplementationMarkersRefresh(fileURL: URL, doc: DiffDocument, repoRoot: URL?, invalidate: Bool) {
+        guard doc.language === LanguageSpec.go, case .text = doc.content else {
+            clearImplementationMarkers()
+            return
+        }
+        if implementationMarkerFile != fileURL {
+            implementationMarkerFile = fileURL
+            implementationMarkerCache = [:]
+            container?.canvas.implementationMarkers = [:]
+        }
+        if invalidate { implementationMarkerCacheStale = true }
+        container?.canvas.reservesImplementationMarkerColumn = true
+
+        let manager = lspManager
+        let language = doc.language
+        implementationMarkerTask?.cancel()
+        implementationMarkerTask = Task { @MainActor [weak self, weak doc] in
+            try? await Task.sleep(for: Self.implementationMarkerDelay)
+            guard !Task.isCancelled, let self else { return }
+            if let lifecycle = self.lspLifecycleTask { await lifecycle.value }
+            guard !Task.isCancelled, let doc, self.document === doc, self.implementationMarkerFile == fileURL else { return }
+
+            let candidates = GoImplementationScanner.candidates(in: doc.right.lines)
+            self.publishImplementationMarkers(candidates)
+
+            let refreshAll = self.implementationMarkerCacheStale
+            var seen = Set<String>()
+            let pending = candidates.filter { candidate in
+                guard refreshAll || self.implementationMarkerCache[candidate.signature] == nil else { return false }
+                return seen.insert(candidate.signature).inserted
+            }
+            var index = 0
+            while index < pending.count {
+                let chunk = Array(pending[index..<min(pending.count, index + Self.implementationMarkerConcurrency)])
+                index += chunk.count
+                let answers = await withTaskGroup(of: (String, Int).self) { group in
+                    for candidate in chunk {
+                        group.addTask {
+                            let locations = await manager.implementation(
+                                fileURL: fileURL,
+                                line: candidate.line,
+                                character: candidate.column,
+                                language: language,
+                                repoRoot: repoRoot
+                            )
+                            return (candidate.signature, Self.implementationTargetCount(locations, excluding: candidate, in: fileURL))
+                        }
+                    }
+                    var collected: [(String, Int)] = []
+                    for await answer in group { collected.append(answer) }
+                    return collected
+                }
+                guard !Task.isCancelled, self.document === doc, self.implementationMarkerFile == fileURL else { return }
+                for (signature, count) in answers { self.implementationMarkerCache[signature] = count }
+                self.publishImplementationMarkers(candidates)
+            }
+            if refreshAll { self.implementationMarkerCacheStale = false }
+            // Declarations that disappeared from the file no longer need their answers.
+            let live = Set(candidates.map(\.signature))
+            self.implementationMarkerCache = self.implementationMarkerCache.filter { live.contains($0.key) }
+        }
+    }
+
+    /// Implementation targets other than the declaration itself.
+    nonisolated static func implementationTargetCount(
+        _ locations: [LSPLocation], excluding candidate: GoImplementationCandidate, in fileURL: URL
+    ) -> Int {
+        locations.filter { location in
+            !(location.fileURL.map(LSPURI.canonicalFileURL) == fileURL && location.range.start.line == candidate.line)
+        }.count
+    }
+
+    private func publishImplementationMarkers(_ candidates: [GoImplementationCandidate]) {
+        var markers: [Int: ImplementationMarker] = [:]
+        for candidate in candidates {
+            guard let count = implementationMarkerCache[candidate.signature], count > 0, markers[candidate.line] == nil else { continue }
+            markers[candidate.line] = ImplementationMarker(
+                direction: candidate.direction,
+                kind: candidate.kind,
+                line: candidate.line,
+                column: candidate.column,
+                name: candidate.name,
+                count: count,
+                lineText: candidate.lineText
+            )
+        }
+        container?.canvas.implementationMarkers = markers
     }
 }

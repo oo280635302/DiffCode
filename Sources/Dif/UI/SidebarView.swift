@@ -1302,6 +1302,38 @@ struct SidebarView: View {
 }
 
 /// The branch under a project's name. A click opens that project's branches and commit graph just below it.
+/// Where a repository shows its branch: a plain folder (no repository) says it has no Git.
+private struct PlainFolderLabel: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "folder").font(.ui(size: 9, weight: .semibold))
+            Text(L("Folder · no Git", "文件夹 · 无 Git")).font(.ui(size: 11)).lineLimit(1)
+        }
+        .foregroundStyle(Color.difText3)
+        .help(Project.notGitRepositoryMessage)
+    }
+}
+
+/// Where a repository shows its branch: a Subversion working copy shows its location and revision (`trunk · r42`).
+private struct SubversionLabel: View {
+    let project: Project
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text("SVN").font(.ui(size: 8.5, weight: .bold)).padding(.horizontal, 3)
+                .background(RoundedRectangle(cornerRadius: 3).fill(Color.difText.opacity(0.10)))
+            Text([project.status.branch, project.status.headOID].compactMap { $0 }.joined(separator: " · "))
+                .font(.ui(size: 11)).lineLimit(1).truncationMode(.middle)
+            if let activity = project.activity {
+                ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: UI.s(10), height: UI.s(10))
+                    .help(activity)
+            }
+        }
+        .foregroundStyle(Color.difText2)
+        .help(L("Subversion working copy · Update Project runs svn update", "SVN 工作副本 · “更新项目”会执行 svn update"))
+    }
+}
+
 private struct BranchLabel: View {
     let project: Project
     @Environment(AppStore.self) private var store
@@ -1484,7 +1516,11 @@ private struct ProjectRow: View {
                     .font(.ui(size: 13, weight: .bold))
                     .foregroundStyle(Color.difText)
                     .lineLimit(1)
-                BranchLabel(project: project)
+                switch project.vcs {
+                case .git: BranchLabel(project: project)
+                case .svn: SubversionLabel(project: project)
+                case .none: PlainFolderLabel()
+                }
             }
             Spacer(minLength: 4)
             if hovering, !project.needsAccess, !store.gitMissing, !AppEnvironment.isAppStore {
@@ -1493,7 +1529,8 @@ private struct ProjectRow: View {
             let remoteVisibility = SidebarRowRemoteVisibility.resolve(
                 hovering: hovering,
                 needsAccess: project.needsAccess,
-                gitMissing: store.gitMissing,
+                // A plain folder has no remote to pull from or push to.
+                gitMissing: store.gitMissing || !project.isGitRepository,
                 behind: project.status.behind,
                 ahead: project.status.ahead,
                 hasActivity: project.activity != nil

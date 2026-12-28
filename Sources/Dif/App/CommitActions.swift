@@ -42,6 +42,10 @@ extension AppStore {
     /// The Amend box under the commit message: the next commit replaces the last one, and its message fills the box
     /// (what was typed there comes back when Amend goes off again, if the message was left as it was).
     func setAmend(_ on: Bool, in project: Project? = nil) {
+        if (project ?? currentProject)?.isSubversion == true {
+            showToast(Project.subversionUnsupportedMessage)
+            return
+        }
         guard let project = project ?? currentProject, on != project.amend else { return }
         guard on else {
             project.amend = false
@@ -80,6 +84,10 @@ extension AppStore {
     /// - Parameter thenPush: Commit and Push: the push dialog follows a commit that went through.
     func commitCurrent(thenPush: Bool = false) {
         guard let project = currentProject, !project.isCommitting else { return }
+        if project.isSubversion {
+            commitSubversion(in: project)
+            return
+        }
         if project.tab == .changes && (project.turnChanges != nil || project.comparison != nil) {
             showToast(L("Close preview first to commit local changes", "请先关闭预览列表再提交本地改动"))
             return
