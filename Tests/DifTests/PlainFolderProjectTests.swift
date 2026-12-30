@@ -92,6 +92,25 @@ final class PlainFolderProjectTests: XCTestCase {
         project.tab = .changes
         XCTAssertEqual(project.tab, .changes)
     }
+
+    func testCanonicalCommonDirKeyTerminatesForBridgedNSURLOutsideGit() async throws {
+        let plain = try makePlainFolder()
+        // `NSOpenPanel` and drag-and-drop deliver bridged `NSURL`s whose `deletingLastPathComponent()`
+        // at "/" yields "/.."; walking ancestors on a non-Git folder must still terminate cleanly.
+        let bridgedPlain = NSURL(fileURLWithPath: plain.path, isDirectory: true) as URL
+        let plainKey = Git.canonicalCommonDirKey(for: bridgedPlain)
+        XCTAssertEqual(plainKey, plain.standardizedFileURL.resolvingSymlinksInPath().path)
+
+        let bridgedRoot = NSURL(fileURLWithPath: "/", isDirectory: true) as URL
+        XCTAssertEqual(Git.canonicalCommonDirKey(for: bridgedRoot), "/")
+
+        // Inside a Git repository (and its nested subdirectories), a bridged NSURL still resolves to `.git`.
+        try await git(["init", "-q"], in: plain)
+        let nested = plain.appendingPathComponent("src", isDirectory: true)
+        let bridgedNested = NSURL(fileURLWithPath: nested.path, isDirectory: true) as URL
+        let expectedGitDir = plain.appendingPathComponent(".git").standardizedFileURL.resolvingSymlinksInPath().path
+        XCTAssertEqual(Git.canonicalCommonDirKey(for: bridgedNested), expectedGitDir)
+    }
 }
 
 private final class HitCollector: @unchecked Sendable {

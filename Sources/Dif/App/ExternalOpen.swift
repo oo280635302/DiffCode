@@ -656,8 +656,8 @@ enum ExternalOpenParser {
         let fm = FileManager.default
         var current = url.standardizedFileURL
         var trailing: [String] = []
-        while !fm.fileExists(atPath: current.path) {
-            let parent = current.deletingLastPathComponent()
+        while current.path != "/" && !fm.fileExists(atPath: current.path) {
+            let parent = current.deletingLastPathComponent().standardizedFileURL
             if parent.path == current.path {
                 break
             }

@@ -853,8 +853,8 @@ actor EffectRPCRouter {
         }
         var current = URL(fileURLWithPath: expanded).standardizedFileURL
         var trailing: [String] = []
-        while !fm.fileExists(atPath: current.path) {
-            let parent = current.deletingLastPathComponent()
+        while current.path != "/" && !fm.fileExists(atPath: current.path) {
+            let parent = current.deletingLastPathComponent().standardizedFileURL
             if parent.path == current.path {
                 break
             }

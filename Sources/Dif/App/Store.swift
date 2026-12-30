@@ -628,6 +628,7 @@ final class AppStore {
     /// Triggers background auto-fetch for a single project (e.g., on project/worktree switch).
     func scheduleAutoFetch(for project: Project) {
         guard settings.autoFetchEnabled,
+              project.isGitRepository,
               !settings.isAutoFetchDisabled(for: project.url),
               !gitMissing,
               !project.needsAccess,
@@ -652,7 +653,7 @@ final class AppStore {
 
     private func handleAutoFetchCompletion(commonDirKey: String, result: GitAutoFetchCoordinator.RepoAutoFetchResult) {
         guard result.didUpdateRefs else { return }
-        for project in projects where !project.needsAccess && !project.isDormant {
+        for project in projects where project.isGitRepository && !project.needsAccess && !project.isDormant {
             guard Git.canonicalCommonDirKey(for: project.url) == commonDirKey else { continue }
             if project.tab == .log && project.logAllBranches {
                 project.logStale = true

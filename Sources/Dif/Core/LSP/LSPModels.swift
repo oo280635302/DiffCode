@@ -287,7 +287,7 @@ enum LSPURI {
         var cursor = standardized
         while cursor.path != "/" && !fm.fileExists(atPath: cursor.path) {
             trailing.append(cursor.lastPathComponent)
-            let parent = cursor.deletingLastPathComponent()
+            let parent = cursor.deletingLastPathComponent().standardizedFileURL
             if parent.path == cursor.path { break }
             cursor = parent
         }

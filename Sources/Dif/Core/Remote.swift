@@ -87,16 +87,22 @@ extension Git {
     /// Resolves a canonical storage/dedup key for a repository (or any subdirectory/worktree inside it).
     /// Walks ancestor directories to find `.git` so linked worktrees and nested subdirectories map to the same `commonDir`.
     nonisolated static func canonicalCommonDirKey(for url: URL) -> String {
-        var current = url.standardizedFileURL
-        while true {
+        // Walk by POSIX path: a bridged `NSURL`'s `deletingLastPathComponent()` at "/" produces "/..",
+        // which would otherwise loop forever on any folder outside a Git repository.
+        var path = url.standardizedFileURL.path
+        while !path.isEmpty {
+            let current = URL(fileURLWithPath: path, isDirectory: true)
             if let local = resolveLocalGitDirectories(in: current) {
                 return local.commonDir.standardizedFileURL.resolvingSymlinksInPath().path
             }
-            let parent = current.deletingLastPathComponent()
-            if parent.path == current.path {
+            if path == "/" {
                 break
             }
-            current = parent
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent == path {
+                break
+            }
+            path = parent
         }
         return url.standardizedFileURL.resolvingSymlinksInPath().path
     }
